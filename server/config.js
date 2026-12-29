@@ -12,5 +12,6 @@ export const CONFIG = {
   PAUSE_HOURS: num('PAUSE_HOURS', 4), // the agent keeps quiet this long after a person wrote in a chat
   STALE_HOURS: num('STALE_HOURS', 12), // older messages, found when WhatsApp was away, are shown but not answered
   NUMBERS: num('NUMBERS', 5), // most WhatsApp numbers for one business
+  LATE_REMINDERS: num('LATE_REMINDERS', 4), // then the agent stops reminding somebody who does not pay
   MAX_TEXT: num('MAX_TEXT', 4000),
 };

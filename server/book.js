@@ -1,27 +1,34 @@
 // Customers, what is being done for them, and what they paid. Money is in cents.
 import { TYPES, PERIOD, stageOf } from './types.js';
+import { createMembers, goesOn, planOf, covers } from './members.js';
 import { newId, phone, digits, cents, fail, text, today, isDay, niceDay, addTime, fill, usd } from './util.js';
 import { shopRef, notify } from './queue.js';
 
 export function createBook(fs, shopId, shop) {
   const ref = shopRef(fs, shopId), customers = ref.collection('customers'), jobs = ref.collection('jobs'), type = TYPES[shop.type];
   const read = async (r) => { const d = await r.get(); return d.exists ? { id: d.id, ...d.data() } : null; };
+  const members = type.members ? createMembers(fs, shopId, shop, type, read) : null, dress = members?.dress ?? ((c) => ({ ...c, state: 'none' }));
   const list = async (q) => (await q.get()).docs.map((d) => ({ id: d.id, ...d.data() }));
   const log = (who, what) => ref.collection('log').add({ at: Date.now(), who, what }).catch(() => {});
 
-  async function saveCustomer(b) {
+  async function saveCustomer(b, by) {
     const tel = phone(b.phone) ?? fail(400, 'Enter their WhatsApp number.'), name = text(b.name, 80) || fail(400, 'Enter their name.');
     const paidUntil = b.paidUntil === undefined ? undefined : b.paidUntil === '' || b.paidUntil === null ? null : isDay(b.paidUntil) ? b.paidUntil : fail(400, 'That day does not look right.');
-    const id = digits(tel), row = { name, find: name.toLowerCase(), phone: tel, ...((b.note !== undefined || !b.id) && { note: text(b.note, 500) }), ...(type.members && { ...((b.plan !== undefined || !b.id) && { plan: text(b.plan, 80) }), ...((paidUntil !== undefined || !b.id) && { paidUntil: paidUntil ?? null }) }) };
+    const joined = b.joined === undefined ? undefined : b.joined ? (isDay(b.joined) && b.joined <= today() ? b.joined : fail(400, 'They cannot join after today.')) : null, plan = b.planId ? (shop.items ?? []).find((i) => i.id === b.planId) ?? fail(400, 'Choose a plan.') : null;
+    const debt = b.debt === undefined ? undefined : text(b.debt) === '' ? 0 : cents(b.debt, 'old debt'); if (debt < 0) fail(400, 'Old debt cannot be below zero.');
+    const id = digits(tel), was = type.members && b.id ? (await read(customers.doc(b.id)))?.debt ?? 0 : 0, row = { name, find: name.toLowerCase(), phone: tel, ...((b.note !== undefined || !b.id) && { note: text(b.note, 500) }), ...(type.members && { ...((b.planId !== undefined || !b.id) && { planId: plan?.id ?? null, plan: plan?.name ?? '' }), ...(debt !== undefined && { debt, ...(debt !== was && { remDebtTimes: 0 }) }), ...((joined !== undefined || !b.id) && { joined: joined ?? today() }),
+      // Somebody new who has not paid yet owes from the day they joined.
+      ...((paidUntil !== undefined || !b.id) && { paidUntil: paidUntil ?? (!b.id && goesOn(plan) ? joined ?? today() : null) }) }) };
     if (b.id && b.id !== id) { // the number is their name in the records, so a new number is a new card with the old one's history
       const { id: _, ...old } = await read(customers.doc(b.id)) ?? fail(404, 'Not found');
       if ((await customers.doc(id).get()).exists) fail(400, 'Somebody else already has that number.');
-      const mine = await jobs.where('customer', '==', b.id).get(), w = fs.batch();
+      const [mine, paid] = await Promise.all([jobs.where('customer', '==', b.id).get(), ref.collection('payments').where('customer', '==', b.id).get()]), w = fs.batch();
       w.set(customers.doc(id), { ...old, ...row }); w.delete(customers.doc(b.id));
-      mine.docs.slice(0, 400).forEach((d) => w.update(d.ref, { customer: id, phone: tel }));
+      mine.docs.slice(0, 200).forEach((d) => w.update(d.ref, { customer: id, phone: tel })); paid.docs.slice(0, 250).forEach((d) => w.update(d.ref, { customer: id }));
       await w.commit();
     } else if (b.id) await customers.doc(id).set(row, { merge: true });
     else await customers.doc(id).create({ ...row, created: Date.now() }).catch((e) => { throw e.code === 6 ? Object.assign(new Error('Somebody already has that number.'), { status: 400 }) : e; });
+    if (type.members && debt !== undefined && debt !== was) log(by, `Old debt of ${name}: ${usd(was)} to ${usd(debt)}`);
     return read(customers.doc(id));
   }
   /** The person of a chat, added when they are new. */
@@ -29,7 +36,7 @@ export function createBook(fs, shopId, shop) {
     const id = digits(tel), had = await read(customers.doc(id));
     if (had) return had;
     const n = text(name, 80) || tel;
-    await customers.doc(id).set({ name: n, find: n.toLowerCase(), phone: tel, note: '', created: Date.now(), ...(type.members && { plan: '', paidUntil: null }) });
+    await customers.doc(id).set({ name: n, find: n.toLowerCase(), phone: tel, note: '', created: Date.now(), ...(type.members && { plan: '', planId: null, joined: null, paidUntil: null }) });
     return read(customers.doc(id));
   }
 
@@ -82,50 +89,78 @@ export function createBook(fs, shopId, shop) {
   async function pay(b, by) {
     const amount = cents(b.amount) ?? fail(400, 'Enter the amount.'), id = /^[\w-]{8,60}$/.test(b.key ?? '') ? b.key : newId();
     if (amount <= 0) fail(400, 'Enter the amount.');
-    const paidRef = ref.collection('payments').doc(id);
+    const paidRef = ref.collection('payments').doc(id), n = Math.round(Number(b.times ?? 1)), on = b.day || today(), refNo = text(b.ref, 60);
+    if (!(n >= 1 && n <= 24)) fail(400, 'Enter how many times, from 1 to 24.');
+    if (!isDay(on) || on > today()) fail(400, 'The day of the payment cannot be after today.');
+    if (refNo && (await ref.collection('payments').where('ref', '==', refNo).get()).docs.some((d) => d.id !== id && !d.data().cancelled && d.data().method === (text(b.method, 20) || 'cash'))) fail(400, 'That reference is already recorded.');
     const r = await fs.runTransaction(async (t) => {
-      if ((await t.get(paidRef)).exists) return {};
-      const row = { amount, at: Date.now(), day: today(), by, method: text(b.method, 20) || 'cash', ref: text(b.ref, 60) };
+      const count = ref.collection('counters').doc('receipts'), [had, no] = await t.getAll(paidRef, count);
+      if (had.exists) return { id, paidUntil: had.data().paidUntil ?? null };
+      const number = (no.data()?.n ?? 0) + 1, row = { amount, at: Date.now(), day: on, by, method: text(b.method, 20) || 'cash', ref: refNo, receipt: `R-${String(number).padStart(5, '0')}` };
       if (b.job) {
         const j = (await t.get(jobs.doc(b.job))).data() ?? fail(404, 'Not found');
         if (amount > j.total - j.paid) fail(400, `They only owe ${usd(j.total - j.paid)}.`);
-        t.update(jobs.doc(b.job), { paid: j.paid + amount });
+        t.set(count, { n: number }); t.update(jobs.doc(b.job), { paid: j.paid + amount });
         t.create(paidRef, { ...row, job: b.job, no: j.no, customer: j.customer, name: j.name });
-        return {};
+        return { id };
       }
       const c = (await t.get(customers.doc(String(b.customer ?? '-')))).data() ?? fail(404, 'Not found');
+      if (b.item === 'debt') {
+        if (!(c.debt > 0)) fail(400, 'They have no old debt.');
+        if (amount > c.debt) fail(400, `Their old debt is only ${usd(c.debt)}.`);
+        t.set(count, { n: number }); t.update(customers.doc(b.customer), { debt: c.debt - amount, remDebtTimes: 0 });
+        t.create(paidRef, { ...row, item: 'Old debt', debt: true, left: c.debt - amount, customer: b.customer, name: c.name });
+        return { id };
+      }
       const item = (shop.items ?? []).find((i) => i.id === b.item) ?? fail(400, 'Choose what they paid for.'), period = PERIOD[item.unit];
-      // Paying early adds to what is left. Paying late starts today: nobody pays for days they stayed away.
-      const from = c.paidUntil && c.paidUntil >= today() ? c.paidUntil : today(), paidUntil = period ? addTime(from, period) : c.paidUntil ?? null;
-      if (period) t.update(customers.doc(b.customer), { paidUntil, plan: item.name });
-      t.create(paidRef, { ...row, item: item.name, customer: b.customer, name: c.name, paidUntil });
-      return { paidUntil };
+      if (c.left) fail(400, 'They have left. Take them back first.');
+      // Paying early adds to what is left. Paying late starts on the day they pay, or carries on from the old day when they kept coming.
+      const from = c.paidUntil && (c.paidUntil >= on || (b.carry && goesOn(item))) ? c.paidUntil : on;
+      // Somebody with a monthly plan who buys one day keeps their plan as it was.
+      const counts = period && (goesOn(item) || !goesOn(planOf(shop, c))), paidUntil = counts ? covers(item, from, n) : c.paidUntil ?? null;
+      t.set(count, { n: number });
+      if (counts) t.update(customers.doc(b.customer), { paidUntil, plan: item.name, planId: item.id, lastPay: id, ...(!c.joined && { joined: on }) });
+      t.create(paidRef, { ...row, item: item.name, times: n, customer: b.customer, name: c.name, paidUntil: counts ? paidUntil : null, from: counts ? from : null, before: counts ? { paidUntil: c.paidUntil ?? null, plan: c.plan ?? '', planId: c.planId ?? null, lastPay: c.lastPay ?? null } : null });
+      return { id, paidUntil };
     });
     log(by, `Payment of ${usd(amount)}`);
     return r;
   }
-  const membership = (c) => (!c.paidUntil ? 'none' : c.paidUntil < today() ? 'over' : c.paidUntil <= addTime(today(), { days: 7 }) ? 'soon' : 'ok');
-  const remindText = (c) => fill(shop.texts?.reminder ?? type.reminder, { name: c.name.startsWith('+') ? '' : c.name.split(' ')[0], shop: shop.name, ends: c.paidUntil < today() ? `ended on ${niceDay(c.paidUntil)}` : `ends on ${niceDay(c.paidUntil)}` });
-  async function remind(id) {
-    const c = await read(customers.doc(id)) ?? fail(404, 'Not found');
-    if (!type.reminder || !c.paidUntil) fail(400, 'They have no plan to remind them of.');
-    const why = await notify(fs, shopId, { phone: c.phone, name: c.name, text: remindText(c), id: `r-${id}-${today()}` });
-    if (why) fail(400, `Not sent: ${why}.`);
-    await customers.doc(id).update({ reminded: today() });
+  /** Nothing is ever deleted: a wrong payment is cancelled, with a reason, the newest first. */
+  async function cancelPay(id, why, by) {
+    const reason = text(why, 200) || fail(400, 'Write why.');
+    const p = await fs.runTransaction(async (t) => {
+      const d = ref.collection('payments').doc(id), x = (await t.get(d)).data() ?? fail(404, 'Not found'), who = x.job ? jobs.doc(x.job) : customers.doc(x.customer), w = (await t.get(who)).data();
+      if (x.cancelled) fail(400, 'This payment is already cancelled.');
+      if (x.job) { if (w) t.update(who, { paid: Math.max(0, w.paid - x.amount) }); } else if (x.debt) { if (w) t.update(who, { debt: (w.debt ?? 0) + x.amount }); } else if (x.before && w) {
+        if (w.lastPay && w.lastPay !== id) fail(400, 'Cancel the newer payment of this member first.');
+        // When the day was changed by hand since, that is left alone.
+        t.update(who, w.paidUntil === x.paidUntil ? x.before : { lastPay: x.before.lastPay });
+      }
+      t.update(d, { cancelled: today(), why: reason, was: x.amount, amount: 0 }); // zero, so that no sum counts it
+      return x;
+    });
+    log(by, `Cancelled payment ${p.receipt ?? ''} of ${usd(p.amount)}: ${reason}`);
+  }
+  /** Somebody who left owes nothing more and gets no reminders. Taken back, they are where they were. */
+  async function leave(id, left, by) {
+    await fs.runTransaction(async (t) => { const c = (await t.get(customers.doc(id))).data() ?? fail(404, 'Not found'); if (Boolean(c.left) === left) return; t.update(customers.doc(id), left ? { left: today(), wasUntil: c.paidUntil ?? null, paidUntil: null } : { left: null, paidUntil: c.wasUntil ?? null, wasUntil: null }); });
+    log(by, `${left ? 'Left' : 'Came back'}: ${id}`);
   }
   return {
-    type, log, saveCustomer, customerOf, addJob, editJob, moveJob, pay, remind, remindText, message, membership,
-    customer: async (id) => { const c = await read(customers.doc(id)) ?? fail(404, 'Not found'); return { ...c, state: membership(c), jobs: (await list(jobs.where('customer', '==', id).limit(100))).sort((a, b) => b.created - a.created), payments: (await list(ref.collection('payments').where('customer', '==', id).limit(100))).sort((a, b) => b.at - a.at) }; },
-    findCustomer: (tel) => read(customers.doc(digits(tel) || '-')),
+    type, log, saveCustomer, customerOf, addJob, editJob, moveJob, pay, cancelPay, leave, message, members,
+    customer: async (id) => { const c = await read(customers.doc(id)) ?? fail(404, 'Not found'); return { ...dress(c), jobs: (await list(jobs.where('customer', '==', id).limit(100))).sort((a, b) => b.created - a.created), payments: (await list(ref.collection('payments').where('customer', '==', id).limit(100))).sort((a, b) => b.at - a.at) }; },
+    findCustomer: async (tel) => { const c = await read(customers.doc(digits(tel) || '-')); return c && dress(c); },
     async customers({ q = '', filter = '' } = {}) {
       const s = q.trim().toLowerCase(), num = digits(q).replace(/^0/, '263');
       let rows;
-      if (filter === 'over') rows = await list(customers.where('paidUntil', '<', today()).orderBy('paidUntil', 'desc').limit(200));
+      if (filter === 'over') { const q1 = customers.where('paidUntil', '<', today()).orderBy('paidUntil', 'desc').limit(200); rows = members ? await members.withDebt(q1) : await list(q1); }
       else if (filter === 'soon') rows = await list(customers.where('paidUntil', '>=', today()).where('paidUntil', '<=', addTime(today(), { days: 7 })).orderBy('paidUntil').limit(200));
+      else if (filter === 'left') rows = await list(customers.where('left', '>', '').orderBy('left', 'desc').limit(200));
       else if (num.length >= 3) rows = await list(customers.orderBy('phone').startAt(`+${num}`).endAt(`+${num}\uf8ff`).limit(50));
       else if (s) rows = await list(customers.orderBy('find').startAt(s).endAt(`${s}\uf8ff`).limit(50));
       else rows = await list(customers.orderBy('find').limit(200));
-      return rows.map((c) => ({ ...c, state: membership(c) }));
+      return rows.map(dress);
     },
     jobs: async (open) => (open ? (await list(jobs.where('open', '==', true).limit(500))).sort((a, b) => b.created - a.created) : list(jobs.orderBy('created', 'desc').limit(200))),
     jobsOf: async (id) => (await list(jobs.where('customer', '==', id).limit(50))).sort((a, b) => b.created - a.created),

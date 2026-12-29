@@ -3,6 +3,9 @@ import { CONFIG } from './config.js';
 import { newId, sha } from './util.js';
 import { chatRef, shopRef, waitingRef, out, alert, alertFrom } from './queue.js';
 import { think } from './brain.js';
+import { TYPES } from './types.js';
+import { createBook } from './book.js';
+import { rulesOf } from './members.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const month = () => new Date().toISOString().slice(0, 7);
@@ -113,5 +116,12 @@ export async function sweep(deps, { olderThan = 60000, limit = 200 } = {}) {
   const late = await deps.fs.collection('agentWaiting').where('at', '<', Date.now() - olderThan).orderBy('at').limit(limit).get();
   const list = late.docs.map((d) => d.data()), done = [];
   await Promise.all(Array.from({ length: 20 }, async () => { for (let w; (w = list.shift());) done.push(await answer(deps, w.shop, w.chat)); }));
+  return done;
+}
+
+/** Every hour in the day: writes down how the month stands, and sends the reminders of businesses that switched that on. */
+export async function morning({ fs }) {
+  const kinds = Object.keys(TYPES).filter((k) => TYPES[k].members), shops = (await fs.collection('agentShops').where('type', 'in', kinds).get()).docs, done = [];
+  await Promise.all(Array.from({ length: 10 }, async () => { for (let d; (d = shops.shift());) { try { const shop = d.data(), { members } = createBook(fs, d.id, shop); await members.overview(); if (rulesOf(shop).auto) done.push([d.id, (await members.remindAll('the agent')).sent]); } catch (e) { console.error('morning', d.id, e.message); } } }));
   return done;
 }

@@ -5,6 +5,8 @@ import { TOOLS, toolsFor } from './tools.js';
 import { createBook } from './book.js';
 import { usd, niceDay, today } from './util.js';
 
+/** Notices for everybody that still count. */
+const now = (n) => n.to === 'all' && (!n.until || n.until >= today());
 /** Everything the agent is told about the business. Only the owner writes this. */
 export function knows(shop) {
   const type = TYPES[shop.type], say = (label, v) => (v ? `${label}: ${v}` : null);
@@ -13,6 +15,7 @@ export function knows(shop) {
     ...type.fields.map((f) => say(f.label.replace(/\?$/, ''), shop.extra?.[f.key])),
     `${type.items.label}:\n${(shop.items ?? []).map((i) => `- ${i.name}: ${i.price == null ? 'no price written down, ask the team' : `${usd(i.price)} (${i.unit})`}${i.note ? `. ${i.note}` : ''}`).join('\n') || '- nothing yet, ask the team'}`,
     (shop.faqs ?? []).length ? `Questions and answers:\n${shop.faqs.map((f) => `Q: ${f.q}\nA: ${f.a}`).join('\n')}` : null,
+    (shop.notices ?? []).some(now) ? `News for members now:\n${shop.notices.filter(now).slice(0, 8).map((n) => `- ${n.title}: ${n.body}`).join('\n')}` : null,
     say('More', shop.more),
   ].filter(Boolean).join('\n');
 }

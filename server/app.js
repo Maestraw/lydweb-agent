@@ -11,7 +11,8 @@ import { suggest } from './facebook.js';
 import { newId, phone, cents, fail, problem, text, digits, today } from './util.js';
 
 const OWNER = ['owner'], ANY = ['owner', 'staff'];
-export const publicTypes = Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, { label: t.label, customer: t.customer, members: !!t.members, fields: t.fields, items: t.items, jobs: t.jobs, tryAsk: t.tryAsk, reminder: t.reminder ?? null }]));
+const REMIND_WORDS = ['name', 'shop', 'date', 'price', 'owed', 'debt', 'pay'];
+export const publicTypes = Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, { label: t.label, customer: t.customer, members: !!t.members, fields: t.fields, items: t.items, jobs: t.jobs, tryAsk: t.tryAsk, remind: t.remind ?? null }]));
 
 export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = [] }) {
   const app = express(), people = createAuth({ auth, fs, webKey }), links = fs.collection('agentLinks');
@@ -82,7 +83,10 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
     }
     if (b.pauseHours !== undefined) set.pauseHours = Math.min(168, Math.max(1, Number(b.pauseHours) || CONFIG.PAUSE_HOURS));
     if (b.on !== undefined) set.on = Boolean(b.on);
-    if (b.texts) set.texts = Object.fromEntries([...q.book.type.jobs.stages.filter((s) => s.tell).map((s) => s.key), ...(q.book.type.reminder ? ['reminder'] : [])].filter((k) => text(b.texts[k], 600)).map((k) => [k, text(b.texts[k], 600)]));
+    if (b.remind) { const days = (v, least, most, d) => (Number.isInteger(Number(v)) && v !== '' && Number(v) >= least && Number(v) <= most ? Number(v) : fail(400, `Enter ${d} from ${least} to ${most}.`)); set.remind = { auto: Boolean(b.remind.auto), before: days(b.remind.before, 0, 30, 'the days before'), again: days(b.remind.again, 2, 60, 'the days between') }; }
+    // A word in { } that does not exist would silently be left out of the message.
+    if (b.texts) for (const k of Object.keys(q.book.type.remind ?? {})) for (const [all, w] of String(b.texts[k] ?? '').matchAll(/\{([^}]*)\}/g)) if (!REMIND_WORDS.includes(w)) fail(400, `There is no ${all}. Use ${REMIND_WORDS.map((x) => `{${x}}`).join(', ')}.`);
+    if (b.texts) set.texts = Object.fromEntries([...q.book.type.jobs.stages.filter((s) => s.tell).map((s) => s.key), ...Object.keys(q.book.type.remind ?? {})].filter((k) => text(b.texts[k], 600)).map((k) => [k, text(b.texts[k], 600)]));
     await shopRef(fs, q.shopId).update(set);
     q.book.log(q.user.name, b.on !== undefined ? `Switched the agent ${b.on ? 'on' : 'off'}` : 'Changed the setup');
   });
@@ -169,9 +173,25 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   // ---------- customers and work ----------
   route('get', '/customers', ANY, (q) => q.book.customers({ q: String(q.query.q ?? ''), filter: String(q.query.filter ?? '') }));
   route('get', '/customers/:id', ANY, (q) => q.book.customer(chatId(q)));
-  route('post', '/customers', ANY, (q) => q.book.saveCustomer({ ...q.body, id: undefined }));
-  route('put', '/customers/:id', ANY, (q) => q.book.saveCustomer({ ...q.body, id: chatId(q) }));
-  route('post', '/customers/:id/remind', ANY, (q) => q.book.remind(chatId(q)));
+  route('post', '/customers', ANY, (q) => q.book.saveCustomer({ ...q.body, id: undefined }, q.user.name));
+  route('put', '/customers/:id', ANY, (q) => q.book.saveCustomer({ ...q.body, id: chatId(q) }, q.user.name));
+  // ---------- members: only for a kind of business that has them ----------
+  const m = (method, path, who, fn) => route(method, path, who, (q) => fn(q, q.book.members ?? fail(404, 'Not found')));
+  m('post', '/customers/:id/remind', ANY, (q, x) => x.remind(chatId(q), q.user.name));
+  m('post', '/customers/:id/left', ANY, (q) => q.book.leave(chatId(q), Boolean(q.body.left), q.user.name));
+  m('get', '/members/overview', ANY, (_q, x) => x.overview());
+  m('get', '/reminders', ANY, (_q, x) => x.toRemind());
+  m('get', '/reminders/sent', ANY, (_q, x) => x.sentReminders());
+  m('post', '/reminders', ANY, (q, x) => { slow(`reminders ${q.shopId}`, 60); return x.remindAll(q.user.name, Array.isArray(q.body.only) ? q.body.only.map(String) : undefined); });
+  m('get', '/notices/reach', OWNER, (_q, x) => x.reach());
+  m('post', '/notices', OWNER, (q, x) => x.saveNotice(null, q.body, q.user.name));
+  m('put', '/notices/:id', OWNER, (q, x) => x.saveNotice(chatId(q), q.body, q.user.name));
+  m('delete', '/notices/:id', OWNER, (q, x) => x.dropNotice(chatId(q)));
+  m('post', '/notices/:id/send', OWNER, async (q, x) => { slow(`notice ${q.shopId}`, 5); const r = await x.sendNotice(chatId(q)); q.book.log(q.user.name, `Sent a notice to ${r.sent}`); return r; });
+  m('get', '/report/:id', OWNER, (q, x) => x.report(q.params.id));
+  m('get', '/payments/:id', ANY, (q, x) => x.receipt(chatId(q)));
+  m('post', '/payments/:id/send', ANY, (q, x) => x.sendReceipt(chatId(q)));
+  route('post', '/payments/:id/cancel', OWNER, (q) => q.book.cancelPay(chatId(q), q.body.reason, q.user.name));
   route('get', '/jobs', ANY, async (q) => (await q.book.jobs(q.query.all !== '1')).map((j) => ({ ...j, messages: Object.fromEntries(q.book.type.jobs.stages.filter((s) => s.tell).map((s) => [s.key, q.book.message(j, s.key)])) })));
   route('post', '/jobs', ANY, (q) => q.book.addJob({ ...q.body, by: q.user.name }, { id: /^[\w-]{8,60}$/.test(q.body.key ?? '') ? q.body.key : undefined }));
   route('put', '/jobs/:id', ANY, (q) => q.book.editJob(chatId(q), q.body));

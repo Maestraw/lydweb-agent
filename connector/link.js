@@ -24,7 +24,7 @@ const number = (jid) => jid.replace(/[:@].*$/, '');
  * status(fields): saves how the link is. ended(why): the link is over and needs a new scan. codeFor: a phone number, when
  * the owner types a code instead of scanning. connect: makes the socket; the tests give a pretend one.
  */
-export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, ended, codeFor, linkedSince = 0, taken = async () => false, ours = () => false, connect = makeWASocket, pace = [900, 1600] }) {
+export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, ended, codeFor, linkedSince = 0, taken = async () => false, ours = () => false, connect = makeWASocket, pace = [900, 1600], slowPace = [9000, 20000] }) {
   let sock, stopped = false, tries = 0, watching = null, timer = null, open = false;
   const queue = new Map(), mine = new Set(), ready = session(fs, linkId, locks, logger), since = Date.now();
   const say = (f) => status(f).catch((e) => console.error(linkId, 'status', e.message));
@@ -49,14 +49,16 @@ export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, e
   let linkedAt = since, fresh = false;
 
   // ---------- sending ----------
-  let working = false;
+  let working = false, slowAt = 0;
+  /** Answers go first. One of many (a notice, reminders) waits its turn, or WhatsApp takes the number for a spammer. */
+  const next = () => { const all = [...queue]; return all.find(([, m]) => !m.slow) ?? (Date.now() >= slowAt ? all[0] : null); };
   async function send() {
     if (working) return;
     working = true;
     try {
       while (open && !stopped && queue.size) {
-        const [id, m] = queue.entries().next().value;
-        queue.delete(id);
+        const one = next(); if (!one) { await sleep(Math.min(400, Math.max(10, slowAt - Date.now()))); continue; }
+        const [id, m] = one; queue.delete(id); if (m.slow) slowAt = Date.now() + slowPace[0] + Math.random() * (slowPace[1] - slowPace[0]);
         try {
           if (Date.now() - m.at > 12 * 3600e3) { await sentResult(fs, shop, id, m.chat, 'failed', 'WhatsApp was away too long'); continue; }
           // Looks like a person typing, and never a burst: WhatsApp blocks numbers that send too fast.

@@ -62,12 +62,14 @@ export const TOOLS = {
     },
   },
   my_membership: {
-    description: 'Looks up the plan of this customer and until when it is paid.', parameters: {}, required: [],
+    description: 'Looks up the plan of this customer, until when it is paid, and what they owe.', parameters: {}, required: [],
     run: async (x) => {
       if (!x.person.phone) return NO_NUMBER;
       const c = await x.book.findCustomer(x.person.phone);
+      if (c?.left) return `${c.name}. Their membership was stopped. They are welcome back: use ask_team to start it again.`;
+      if (!c?.paidUntil && c?.debt) return `${c.name}. No plan is recorded, but they owe ${usd(c.debt)} from before.`;
       if (!c?.paidUntil) return 'No membership is recorded for this number. If they say they are a member, use ask_team.';
-      return `${c.name}. Plan: ${c.plan || 'not written down'}. ${c.paidUntil < today() ? 'It ended on' : 'Paid until'} ${niceDay(c.paidUntil)}.`;
+      return `${c.name}. Plan: ${c.plan || 'not written down'}. ${c.paidUntil < today() ? 'It ended on' : 'Paid until'} ${niceDay(c.paidUntil)}.${c.owed ? ` They owe ${usd(c.owed)}${c.debt ? ` in all, of which ${usd(c.debt)} is old debt from before` : ''}.` : ''}${c.price ? ` The plan is ${usd(c.price)} each time.` : ''}`;
     },
   },
   says_paid: {

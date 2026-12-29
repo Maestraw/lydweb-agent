@@ -7,6 +7,9 @@ import PeopleIcon from '@mui/icons-material/PeopleAltOutlined';
 import PriceIcon from '@mui/icons-material/SellOutlined';
 import AgentIcon from '@mui/icons-material/SupportAgentOutlined';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
+import RemindIcon from '@mui/icons-material/NotificationsActiveOutlined';
+import NoticeIcon from '@mui/icons-material/CampaignOutlined';
+import ReportIcon from '@mui/icons-material/BarChartOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import { Typography } from './components/text.jsx';
 import { api, session, useLoad } from './api.js';
@@ -21,6 +24,9 @@ import Customers from './pages/Customers.jsx';
 import Prices from './pages/Prices.jsx';
 import Agent from './pages/Agent.jsx';
 import Settings from './pages/Settings.jsx';
+import Reminders from './pages/Reminders.jsx';
+import Notices from './pages/Notices.jsx';
+import Reports from './pages/Reports.jsx';
 
 export default function App() {
   const [me, setMe] = useState(undefined), [failed, setFailed] = useState(null), [open, setOpen] = useState(false);
@@ -34,7 +40,7 @@ export default function App() {
   if (!me) return <SignIn onDone={refresh} />;
   const { user, shop, type } = me, owner = user.role === 'owner', unread = (chats.data ?? []).filter((c) => c.needs).length;
   // key: [label, icon, page]
-  const pages = { home: ['Home', HomeIcon, Home], chats: ['Chats', ChatIcon, Chats], jobs: [type.jobs.label[1], JobsIcon, Jobs], customers: [type.customer[1], PeopleIcon, Customers], ...(owner && { prices: [type.items.label, PriceIcon, Prices], agent: ['Agent', AgentIcon, Agent], settings: ['Settings', SettingsIcon, Settings] }) };
+  const pages = { home: ['Home', HomeIcon, Home], chats: ['Chats', ChatIcon, Chats], jobs: [type.jobs.label[1], JobsIcon, Jobs], customers: [type.customer[1], PeopleIcon, Customers], ...(type.members && { reminders: ['Reminders', RemindIcon, Reminders] }), ...(type.members && owner && { notices: ['Notices', NoticeIcon, Notices], reports: ['Reports', ReportIcon, Reports] }), ...(owner && { prices: [type.items.label, PriceIcon, Prices], agent: ['Agent', AgentIcon, Agent], settings: ['Settings', SettingsIcon, Settings] }) };
   const [first, arg] = hash.split('/'), key = pages[first] ? first : 'home', Page = pages[key][2];
   const go = (k) => { location.hash = k; setOpen(false); };
   const side = (

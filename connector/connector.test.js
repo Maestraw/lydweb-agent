@@ -107,3 +107,10 @@ test('two numbers of one business: one chat for a customer, answered from the nu
   assert.equal(await notify(fs, b.id, { phone: c, text: 'from the one that is left' }), null); await until(() => w.sent.at(-1).text === 'from the one that is left');
   const other = await business(); await other.call('DELETE', `/links/${b.id}`, undefined, 404); await other.call('PUT', `/links/${b.id}`, { name: 'x' }, 404); await one.stop();
 });
+
+test('a notice to many goes out slowly, and an answer does not wait for it', async () => {
+  for (const d of (await fs.collection('agentLinks').where('wanted', '==', true).get()).docs) await d.ref.delete();
+  const b = await business('gym'), w = whatsapp(tel()), one = work(w, { slowPace: [700, 800] }); await one.begin; await b.call('POST', '/links', {}); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
+  for (let i = 0; i < 3; i++) await notify(fs, b.id, { phone: tel(), text: `slow ${i}`, slow: true }); await until(() => w.sent.length === 1); await notify(fs, b.id, { phone: tel(), text: 'answer' });
+  const began = Date.now(); await until(() => w.sent.length === 4); assert.equal(w.sent[1].text, 'answer'); assert.ok(Date.now() - began > 1000); await one.stop();
+});

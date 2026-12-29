@@ -72,12 +72,13 @@ export async function personWrote(fs, shop, chatId, { id = newId(), text, by = '
 }
 
 /** Puts a message in the queue of the program that holds the WhatsApp link. */
-export function out(fs, t, shop, { id, chat, to, text, link }) {
-  t.set(shopRef(fs, shop).collection('outbox').doc(id), { chat, to, link: link ?? shop, text: clip(text), at: Date.now(), state: 'waiting', tries: 0, waId: waId(`${shop}~${id}`) });
+export function out(fs, t, shop, { id, chat, to, text, link, slow = false }) {
+  t.set(shopRef(fs, shop).collection('outbox').doc(id), { chat, to, link: link ?? shop, text: clip(text), ...(slow && { slow }), at: Date.now(), state: 'waiting', tries: 0, waId: waId(`${shop}~${id}`) });
 }
 
+/** slow: one of many at once, such as a notice to all members; those go out one by one with pauses, after everything else. */
 /** A message from the business itself, such as "your clothes are ready". Answers why it was not sent, or null. */
-export async function notify(fs, shop, { phone, text, id = newId(), name }) {
+export async function notify(fs, shop, { phone, text, id = newId(), name, slow = false }) {
   if (!phone) return 'there is no phone number';
   const chatId = digits(phone), chat = chatRef(fs, shop, chatId), msg = chat.collection('messages').doc(id), now = Date.now(), from = await sendFrom(fs, shop, (await chat.get()).data()?.link);
   return fs.runTransaction(async (t) => {
@@ -87,7 +88,7 @@ export async function notify(fs, shop, { phone, text, id = newId(), name }) {
     if (from.why) return from.why;
     t.create(msg, { who: 'shop', text: clip(text), kind: 'text', at: now, state: 'waiting' });
     t.set(chat, { last: now, preview: clip(text).slice(0, 140), lastWho: 'shop', phone, jid: c.data()?.jid ?? `${chatId}@s.whatsapp.net`, link: from.link, ...(name && !c.data()?.name && { name }), ...(!c.exists && { seq: 0, handled: 0, unread: 0, created: now }) }, { merge: true });
-    out(fs, t, shop, { id, chat: chatId, to: c.data()?.jid ?? `${chatId}@s.whatsapp.net`, text, link: from.link });
+    out(fs, t, shop, { id, chat: chatId, to: c.data()?.jid ?? `${chatId}@s.whatsapp.net`, text, link: from.link, slow });
     return null;
   });
 }

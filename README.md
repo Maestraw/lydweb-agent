@@ -6,7 +6,7 @@ business (laundry or gym for now), says what customers should know, scans a QR c
 | Kind | What the portal keeps | What the agent does by itself |
 |---|---|---|
 | Laundry | Orders and their steps, prices, customers | Says how far an order is, works out prices, writes down collections |
-| Gym | Members and plans, payments, bookings, reminders | Says when a plan ends, gives prices and classes, writes down bookings and "I have paid" |
+| Gym | Members and plans, payments and receipts, who is overdue and by how much, reminders, notices, monthly report, bookings | Says when a plan ends and what is owed, passes on notices, gives prices and classes, writes down bookings and "I have paid" |
 
 To add a kind of business, add it to `server/types.js` (and an icon in `web/src/pages/Setup.jsx`). The setup, the
 portal and the agent follow.
@@ -27,7 +27,7 @@ real, so link a number that is meant for trying out. It needs two files that are
 - `connector/.env`: `GOOGLE_CLOUD_PROJECT=demo-lydweb-agent`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8115` and
   `SESSION_KEY=` (from `openssl rand -hex 32`)
 
-The emulators start one answer at a time, and do not run the sweep. In Google Cloud both work as below.
+The emulators start one answer at a time, and do not run the sweep or the gym reminders that go out by themselves (`agentMorning`). In Google Cloud both work as below.
 
 ## How it fits together
 
@@ -83,7 +83,7 @@ It needs `JAVA_HOME` (Java 21, Android Studio's `jbr` works) and `ANDROID_HOME`.
 
 - Linking uses WhatsApp Web through [Baileys](https://github.com/WhiskeySockets/Baileys), not WhatsApp's official service.
   WhatsApp can block a number that uses it. The agent only answers, and at a normal pace, but the risk is there.
-- Not in it yet: pictures and voice notes (the agent asks people to type), sending gym reminders by itself, paying online,
+- Not in it yet: pictures and voice notes (the agent asks people to type), paying online,
   taking payment for Lydweb Agent itself, closing an account.
 
 ## Finding a shop's Facebook page

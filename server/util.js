@@ -29,4 +29,4 @@ export function addTime(day, { months = 0, days = 0 }) {
   return new Date(Date.UTC(y, m - 1 + months, Math.min(d, last) + days)).toISOString().slice(0, 10);
 }
 /** Puts values in a message: {name} becomes the name. */
-export const fill = (t, values) => t.replace(/\{(\w+)\}/g, (_, k) => values[k] ?? '').replace(/ +([,.!])/g, '$1').trim();
+export const fill = (t, values) => t.replace(/\{(\w+)\}/g, (_, k) => values[k] ?? '').replace(/ +([,.!])/g, '$1').replace(/ {2,}/g, ' ').trim();

@@ -47,7 +47,12 @@ export const TYPES = {
     tools: ['my_membership', 'my_jobs', 'ask_for_job', 'says_paid'],
     ask: 'Asks for a place in a class, a trainer session or a first visit. Find out what and which day and time before calling this. The team still has to confirm it.',
     guide: 'People mostly ask about prices, opening times, classes, and when their membership ends. Never say a payment has arrived: the team checks that.',
-    reminder: 'Hi {name}, your membership at {shop} {ends}. Reply here if you want to renew.',
+    remind: {
+      before: 'Hi {name}, your membership at {shop} ends on {date}. It is {price} to carry on. {debt} {pay}',
+      due: 'Hi {name}, your membership at {shop} ends today. It is {price} to carry on. {debt} {pay}',
+      late: 'Hi {name}, your membership at {shop} ended on {date} and {owed} is due. {pay} If you have already paid, please tell us so we can put it right.',
+      debt: 'Hi {name}, you still have an old balance of {owed} at {shop}. {pay} If you have already paid, please tell us so we can put it right.',
+    },
     tryAsk: ['How much is it per month?', 'When does my membership end?', 'Can I come for aerobics on Monday?'],
   },
 };
