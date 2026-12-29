@@ -79,6 +79,7 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   admin('post', '/payments/:id/send', async (q) => { const r = await office.sendPaid(idOf(q.params.id)); if (r.why) fail(400, `Not sent: ${r.why}.`); });
   admin('post', '/payments/:id/cancel', (q) => office.cancelPay(idOf(q.params.id), q.body.reason, q.user.name));
   admin('get', '/settings', async () => { const s = await office.settings(); return { ...s, senders: await office.senders() }; });
+  admin('post', '/password', async (q) => { slow(`password ${q.user.id}`, 10); return { session: await people.changeMine(q.user.id, q.body.old, q.body.password) }; });
   admin('put', '/settings', (q) => office.saveSettings(q.body));
 
   // ---------- the business ----------
@@ -153,12 +154,19 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
 
   // ---------- chats ----------
   const brief = (id, c) => ({ id, name: c.name || '', phone: c.phone || '', preview: c.preview, lastWho: c.lastWho, last: c.last, unread: c.unread ?? 0, needs: c.needs || null, paused: (c.pausedUntil ?? 0) > Date.now(), pausedUntil: c.pausedUntil ?? 0, personal: !!c.personal, stopped: !!c.stopped, link: c.link ?? null });
-  route('get', '/chats', ANY, async (q) => (await shopRef(fs, q.shopId).collection('chats').orderBy('last', 'desc').limit(150).get()).docs.filter((d) => !d.data().test).map((d) => brief(d.id, d.data())));
+  // The portal asks every few seconds. With `sig` from the last answer it hears `same` after one or two reads instead of 150.
+  route('get', '/chats', ANY, async (q) => {
+    if (q.query.sig === undefined) return chatList(q);
+    const chats = shopRef(fs, q.shopId).collection('chats'), [a, b] = await Promise.all([chats.orderBy('last', 'desc').limit(1).get(), chats.where('needsAt', '>', 0).orderBy('needsAt', 'desc').limit(1).get()]), c = a.docs[0]?.data() ?? {}, sig = [a.docs[0]?.id, c.last, c.unread, c.needsAt, c.pausedUntil, c.personal, b.docs[0]?.id, b.docs[0]?.data().needsAt].map((x) => x ?? '').join('.');
+    return q.query.sig === sig ? { same: true } : { sig, list: await chatList(q) };
+  });
+  const chatList = async (q) => (await shopRef(fs, q.shopId).collection('chats').orderBy('last', 'desc').limit(150).get()).docs.filter((d) => !d.data().test).map((d) => brief(d.id, d.data()));
   const chatId = (q) => (/^[\w-]{1,80}$/.test(q.params.id) ? q.params.id : fail(404, 'Not found'));
   route('get', '/chats/:id', ANY, async (q) => {
-    const ref = chatRef(fs, q.shopId, chatId(q)), [c, m] = await Promise.all([ref.get(), ref.collection('messages').orderBy('at', 'desc').limit(100).get()]);
-    if (!c.exists) fail(404, 'Not found');
-    return { ...brief(c.id, c.data()), busy: (c.data().seq ?? 0) > (c.data().handled ?? 0) && !((c.data().pausedUntil ?? 0) > Date.now()), messages: m.docs.map((d) => ({ id: d.id, ...d.data() })).reverse() };
+    const ref = chatRef(fs, q.shopId, chatId(q)), c = await ref.get(); if (!c.exists) fail(404, 'Not found');
+    const d = c.data(), sig = [d.last, d.seq, d.handled, d.unread, d.needsAt, (d.pausedUntil ?? 0) > Date.now(), d.personal, d.stopped].map((x) => x ?? '').join('.'); if (q.query.sig === sig) return { same: true };
+    const m = await ref.collection('messages').orderBy('at', 'desc').limit(100).get();
+    return { sig, ...brief(c.id, c.data()), busy: (c.data().seq ?? 0) > (c.data().handled ?? 0) && !((c.data().pausedUntil ?? 0) > Date.now()), messages: m.docs.map((d) => ({ id: d.id, ...d.data() })).reverse() };
   });
   route('post', '/chats/:id/read', ANY, (q) => chatRef(fs, q.shopId, chatId(q)).update({ unread: 0 }).then(() => null));
   route('post', '/chats/:id/send', ANY, async (q) => {

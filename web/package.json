@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "vite build",
     "android:debug": "vite build && cap sync android && cd android && ./gradlew assembleDebug",
-    "android:release": "VITE_LIVE=1 vite build && cap sync android && vite build && cd android && ./gradlew assembleRelease"
+    "android:release": "vite build && cap sync android && cd android && ./gradlew assembleRelease"
   },
   "dependencies": {
     "@capacitor/android": "^8.7.2",

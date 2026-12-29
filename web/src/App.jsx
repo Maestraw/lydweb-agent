@@ -11,7 +11,8 @@ import RemindIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import NoticeIcon from '@mui/icons-material/CampaignOutlined';
 import ReportIcon from '@mui/icons-material/BarChartOutlined';
 import { Typography } from './components/text.jsx';
-import { api, session, visit, useLoad } from './api.js';
+import { api, session, visit, server, useServer, useLoad } from './api.js';
+import { inApp } from './phone.js';
 import { Ctx } from './ctx.js';
 import { Loading } from './components/kit.jsx';
 import { Frame } from './components/frame.jsx';
@@ -28,12 +29,15 @@ import Notices from './pages/Notices.jsx';
 import Reports from './pages/Reports.jsx';
 import Admin from './admin/Admin.jsx';
 
-export default function App() {
+/** On a device that uses the test server this is always there, also when nobody can sign in, so there is a way back. */
+const Test = () => (inApp && server === 'test' ? <Alert severity="warning" sx={{ borderRadius: 0 }} action={<Button color="inherit" onClick={() => useServer('live')}>Use live</Button>}>Test server. Nothing here is live.</Alert> : null);
+export default () => <><Test /><Main /></>;
+function Main() {
   const [me, setMe] = useState(undefined), [failed, setFailed] = useState(null);
   const [hash, setHash] = useState(() => location.hash.slice(1));
   const refresh = useCallback(() => (session.get() ? api('/me').then((m) => { setMe(m); setFailed(null); }).catch((e) => (e.status === 401 ? setMe(null) : setFailed(e))) : Promise.resolve(setMe(null))), []);
   useEffect(() => { refresh(); const f = () => setHash(location.hash.slice(1)), out = () => setMe(null); addEventListener('hashchange', f); addEventListener('signed-out', out); return () => { removeEventListener('hashchange', f); removeEventListener('signed-out', out); }; }, [refresh]);
-  const chats = useLoad(me && !me.admin ? '/chats' : null, 8000);
+  const chats = useLoad(me && !me.admin ? '/chats' : null, 8000, () => true);
 
   if (failed && !me) return <Box sx={{ p: 4, textAlign: 'center' }}><Typography sx={{ mb: 2 }}>{failed.message}</Typography><Button variant="contained" onClick={refresh}>Try again</Button></Box>;
   if (me === undefined) return <Loading />;

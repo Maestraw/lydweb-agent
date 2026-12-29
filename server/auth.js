@@ -48,8 +48,15 @@ export function createAuth({ auth, fs, webKey }) {
     await auth.updateUser(id, { password: strong(password) }); await users.doc(id).update({ version: newId() });
     return 'The admin account has the new password.';
   }
+  /** Somebody changes their own password. Answers the new session; every other device is signed out. */
+  async function changeMine(id, old, password) {
+    const { login } = (await users.doc(id).get()).data(), next = strong(password); if (next.length < 12) fail(400, 'The new password must be at least 12 characters.');
+    await signIn(login, String(old ?? '')).catch((e) => { throw e.status === 401 ? Object.assign(e, { status: 400, message: 'The password you use now is not right.' }) : e; });
+    await auth.updateUser(id, { password: next }); await users.doc(id).update({ version: newId() });
+    return signIn(login, next);
+  }
   return {
-    admin, add, signIn, who, uid, remove: (id) => Promise.all([auth.deleteUser(id), users.doc(id).delete()]),
+    admin, changeMine, add, signIn, who, uid, remove: (id) => Promise.all([auth.deleteUser(id), users.doc(id).delete()]),
     team: async (shop) => (await users.where('shop', '==', shop).get()).docs.map((d) => ({ id: d.id, login: d.data().login, name: d.data().name, role: d.data().role, active: d.data().active })),
     async change(shop, id, b, me) {
       const u = await mine(shop, id), role = b.role ?? u.role, active = b.active ?? u.active;

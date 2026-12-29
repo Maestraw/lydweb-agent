@@ -93,7 +93,7 @@ currency the rate of the day is typed in, and both amounts are kept (`took` in `
 ## Android
 
 ```
-npm --prefix web run android:debug      # talks to npm start: adb reverse tcp:5031 tcp:5031
+npm --prefix web run android:debug      # for a tablet of our own; can be switched to the test server
 npm --prefix web run android:release    # talks to the live server; signed with the key in web/android/key.properties
 ```
 
@@ -103,13 +103,21 @@ It is the same portal, so a new page is in the app after a new build. Only two t
 `PhonePlugin.java`): Android's back button, and printing or saving as PDF. On a phone, linking WhatsApp starts with a code
 to type in, because nobody can scan their own screen.
 
-## Putting it live (not done yet)
+## The live server
 
-1. `firebase functions:secrets:set GEMINI_API_KEY`, and `WEB_API_KEY` in `server/.env.<project>`.
-2. Make the hosting site `lydweb-agent`, then `firebase deploy --only functions:agent,hosting`. Never deploy the Firestore
-   rules from here without looking at the other Lydweb products: they share one set.
-3. Run the connector on a small always-on machine (`connector/Dockerfile`, built from this folder), with its own service
-   account that may only use Firestore, and `SESSION_KEY` as a secret.
+The portal is at https://lydweb-agent.web.app. `firebase deploy --only functions:agent,hosting` puts a new version live. Never deploy
+the Firestore rules from here without looking at the other Lydweb products: they share one set. Google's timer does not exist in
+Johannesburg, so `agentSweep` and `agentMorning` run in Belgium.
+
+What a new project needs once: `firebase functions:secrets:set GEMINI_API_KEY`, `WEB_API_KEY` in `server/.env.<project>`, the hosting
+site `lydweb-agent`, and for the account `lydweb-products` the roles `eventarc.eventReceiver` on the project and `run.invoker` on
+the service `agentanswer` (without it the agent never answers: 403 in its log). The admin account is made with `server/admin.js`.
+
+**Not live yet: the connector**, so no WhatsApp can be linked there. It runs on a small always-on machine (`connector/Dockerfile`, built
+from this folder), with its own service account that may only use Firestore, and `SESSION_KEY` as a secret.
+
+The Android app uses the live server. The admin can switch one device to the test server and back under Settings; the test server is
+`npm start` on the computer it is plugged into (`adb reverse tcp:5031 tcp:5031`).
 
 ## Good to know
 

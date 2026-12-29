@@ -23,7 +23,7 @@ export function Bubble({ m }) {
   );
 }
 function Chat({ id, onBack }) {
-  const q = useLoad(`/chats/${id}`, 3000), { chats, numbers } = useApp(), toast = useToast(), [text, setText] = useState(''), [busy, setBusy] = useState(false), end = useRef(null), key = useRef(newKey());
+  const q = useLoad(`/chats/${id}`, 3000, (d) => !d.messages.some((m) => m.state === 'waiting' || m.state === 'sending')), { chats, numbers } = useApp(), toast = useToast(), [text, setText] = useState(''), [busy, setBusy] = useState(false), end = useRef(null), key = useRef(newKey());
   const c = q.data, n = c?.messages.length;
   useEffect(() => { const b = end.current; if (b) b.scrollTop = b.scrollHeight; }, [n, id]);
   useEffect(() => { if (c?.unread) api(`/chats/${id}/read`, {}).then(chats.reload).catch(() => {}); }, [id, c?.unread]); // eslint-disable-line

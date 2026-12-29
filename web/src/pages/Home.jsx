@@ -17,7 +17,7 @@ function Members() {
   </>}</Show>;
 }
 export default function Home() {
-  const { shop, type, go, owner, ...app } = useApp(), q = useLoad('/home', 15000), link = q.data?.link ?? app.link, on = q.data?.on ?? shop.on, numbers = q.data?.numbers ?? app.numbers, off = link === 'on' ? numbers.filter((n) => n.state !== 'on') : [];
+  const { shop, type, go, owner, ...app } = useApp(), q = useLoad('/home', 60000), link = q.data?.link ?? app.link, on = q.data?.on ?? shop.on, numbers = q.data?.numbers ?? app.numbers, off = link === 'on' ? numbers.filter((n) => n.state !== 'on') : [];
   const word = shop.held ? 'Paused' : link === 'on' && on ? 'The agent is answering on WhatsApp' : link === 'away' ? 'WhatsApp is connecting again…' : link !== 'on' ? 'WhatsApp is not linked' : 'The agent is switched off';
   return (
     <>

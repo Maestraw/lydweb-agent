@@ -11,8 +11,8 @@ import { Typography } from '../components/text.jsx';
 import { PageHeader, SearchAdd, Show, Stat, Tone, Empty, Form, SimpleDialog, Line, Reason, Choose, DateField, Row, AddButton, useToast } from '../components/kit.jsx';
 import { Frame } from '../components/frame.jsx';
 import { Money, cash, owing, said } from '../components/money.jsx';
-import { api, useLoad, usd, day, newKey } from '../api.js';
-import { printPage } from '../phone.js';
+import { api, server, useServer, useLoad, usd, day, newKey } from '../api.js';
+import { inApp, printPage } from '../phone.js';
 import { Ctx, useApp } from '../ctx.js';
 import Setup from '../pages/Setup.jsx';
 import { Fees } from './Fees.jsx';
@@ -117,15 +117,23 @@ function Payments() {
   const months = Array.from({ length: 12 }, (_, i) => { const d = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 - i, 15)); return [d.toISOString().slice(0, 7), d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })]; });
   return <><PageHeader title="Payments" right={<AddButton label="Record a payment" onClick={() => setAdd(true)} />} /><Choose label="Month" value={month} onChange={(e) => setMonth(e.target.value)} options={months} sx={{ maxWidth: 260, mb: 2 }} /><Show q={q}>{({ rows }) => <><Typography sx={{ mb: 1.5 }}>Taken: <b>{usd(rows.reduce((a, p) => a + p.amount, 0))}</b></Typography><PayRows named rows={rows} onOpen={setOpen} /></>}</Show>{open && <Payment p={open} onClose={() => setOpen(null)} onDone={() => { setOpen(null); q.reload(); }} />}{add && <Pay onClose={() => setAdd(false)} onDone={() => { setAdd(false); q.reload(); }} />}</>;
 }
+/** Which server this one device talks to. */
+function Device() {
+  const [to, setTo] = useState(null);
+  return <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 820, mb: 2 }}><Typography fontWeight={600}>This device</Typography><Typography sx={{ my: 0.5 }}>{server === 'live' ? <Tone tone="ok">Uses the live server</Tone> : <Tone tone="warn">Uses the test server</Tone>}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{server === 'live' ? 'The test server is the one on your computer. This device must be plugged into it. Other devices stay as they are.' : 'Your real businesses are on the live server.'}</Typography>
+    {to ? <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}><Button variant="contained" onClick={() => useServer(to)}>Yes, use the {to} server</Button><Button onClick={() => setTo(null)}>Cancel</Button></Box> : <Button variant="outlined" onClick={() => setTo(server === 'live' ? 'test' : 'live')}>Switch to {server === 'live' ? 'test' : 'live'}</Button>}</Paper>;
+}
+const Mine = () => { const [n, again] = useState(0); return <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 820, mt: 2 }}><Form key={n} initial={{ old: '', password: '' }} label="Change my password" done="Your password is changed" save={(f) => api('/admin/password', f)} onDone={() => again(n + 1)}>{(f, set) => <><Typography fontWeight={600}>Your own password</Typography><Row><TextField label="Password now" type="password" value={f.old} onChange={set('old')} autoComplete="current-password" /><TextField label="New password" type="password" value={f.password} onChange={set('password')} autoComplete="new-password" helperText="At least 12 characters: it opens every business" /></Row></>}</Form></Paper>; };
 function Settings() {
   const q = useLoad('/admin/settings');
-  return <><PageHeader title="Settings" /><Show q={q}>{(s) => { const known = s.senders.some((x) => x.phone === s.sender); return <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 820 }}><Form initial={{ setup: String(s.setup / 100), monthly: String(s.monthly / 100), dueDays: String(s.dueDays), auto: s.auto, pay: s.pay, words: s.words, sender: s.sender ?? '' }} save={(f) => api('/admin/settings', f, 'PUT')} onDone={q.reload}>{(f, set) => <>
+  return <><PageHeader title="Settings" />{inApp && <Device />}<Show q={q}>{(s) => { const known = s.senders.some((x) => x.phone === s.sender); return <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 820 }}><Form initial={{ setup: String(s.setup / 100), monthly: String(s.monthly / 100), dueDays: String(s.dueDays), auto: s.auto, pay: s.pay, words: s.words, sender: s.sender ?? '' }} save={(f) => api('/admin/settings', f, 'PUT')} onDone={q.reload}>{(f, set) => <>
     <Typography fontWeight={600}>Sending invoices</Typography>
     <Choose label="Send from this WhatsApp number" value={f.sender} onChange={set('sender')} options={[['', 'None'], ...(s.sender && !known ? [[s.sender, `${s.sender} (not linked)`]] : []), ...s.senders.map((x) => [x.phone, `${x.phone}, linked at ${x.shop}`])]} helperText="Choose a number of your own, never a customer's." />
     <Box><FormControlLabel control={<Checkbox checked={f.auto} onChange={set('auto')} />} label="Send the monthly invoices by themselves" /><Typography variant="body2" color="text.secondary">They go out between 8:00 and 18:00. After an invoice, the agent keeps out of that chat for 30 days, so you answer questions about money yourself.</Typography></Box>
     <TextField label="How can they pay you?" value={f.pay} onChange={set('pay')} placeholder="EcoCash 077… (name), or cash" multiline />
     <TextField label="The message" value={f.words} onChange={set('words')} multiline minRows={6} helperText="{name}, {shop}, {no}, {lines}, {total}, {due} and {pay} are filled in" />
-    <Typography fontWeight={600}>For new businesses</Typography><Row><TextField label="Setup fee in $" value={f.setup} onChange={set('setup')} /><TextField label="Monthly fee in $" value={f.monthly} onChange={set('monthly')} /><TextField label="Days to pay" value={f.dueDays} onChange={set('dueDays')} /></Row></>}</Form></Paper>; }}</Show></>;
+    <Typography fontWeight={600}>For new businesses</Typography><Row><TextField label="Setup fee in $" value={f.setup} onChange={set('setup')} /><TextField label="Monthly fee in $" value={f.monthly} onChange={set('monthly')} /><TextField label="Days to pay" value={f.dueDays} onChange={set('dueDays')} /></Row></>}</Form></Paper>; }}</Show><Mine /></>;
 }
 
 const PAGES = { home: ['Overview', HomeIcon, Home], shops: ['Businesses', ShopIcon, Shops], invoices: ['Invoices', InvoiceIcon, Invoices], payments: ['Payments', MoneyIcon, Payments], settings: ['Settings', SettingsIcon, Settings] };

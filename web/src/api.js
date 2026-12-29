@@ -1,34 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-const SERVER = location.hostname === 'localhost' && !import.meta.env.VITE_LIVE ? 'http://localhost:5031/demo-lydweb-agent/africa-south1/agent' : 'https://africa-south1-project-14189b3c-4261-408c-b93.cloudfunctions.net/agent';
-/** The signed-in session, kept in this browser until they sign out or it runs out after 12 hours. */
-export const session = { get: () => localStorage.getItem('session'), set: (v) => (v ? localStorage.setItem('session', v) : localStorage.removeItem('session')) };
+import { inApp } from './phone.js';
+
+// Two servers: the live one, and the one of `npm start` on the computer a device is plugged into. The app uses the live one
+// until the admin switches that device. In a browser the address decides.
+const SERVERS = { live: 'https://africa-south1-project-14189b3c-4261-408c-b93.cloudfunctions.net/agent', test: 'http://localhost:5031/demo-lydweb-agent/africa-south1/agent' };
+export const server = inApp ? (localStorage.getItem('server') === 'test' ? 'test' : 'live') : location.hostname === 'localhost' ? 'test' : 'live';
+const SERVER = SERVERS[server];
+/** For this device only. Each server has its own sign-in, so going back needs no new one. */
+export const useServer = (v) => { localStorage.setItem('server', v); visit.set(null); location.hash = ''; location.reload(); };
+/** The signed-in session, kept on this device until they sign out or it runs out after 12 hours. */
+const KEY = `session-${server}`;
+export const session = { get: () => localStorage.getItem(KEY), set: (v) => (v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY)) };
 /** The business the admin has opened, until they go back or close the page. */
 export const visit = { get: () => sessionStorage.getItem('visit'), set: (v) => (v ? sessionStorage.setItem('visit', v) : sessionStorage.removeItem('visit')) };
 export async function api(path, body, method) {
   const mine = session.get(), headers = { 'Content-Type': 'application/json', 'X-App': 'lydweb', ...(mine && { Authorization: `Session ${mine}` }), ...(mine && visit.get() && !path.startsWith('/admin') && { 'X-Shop': visit.get() }) };
   const res = await fetch(`${SERVER}/api${path}`, { method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body) })
-    .catch(() => { throw new Error('No connection. Check the internet and try again.'); });
+    .catch(() => { throw new Error(server === 'test' ? 'The test server does not answer. Plug this device into the computer and start it there.' : 'No connection. Check the internet and try again.'); });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) { if (res.status === 401 && mine && path !== '/login') { session.set(null); visit.set(null); dispatchEvent(new Event('signed-out')); } throw Object.assign(new Error(json.error || 'Something went wrong.'), { status: res.status }); }
   if (json.session) session.set(json.session);
   return json;
 }
-/** Loads an address, and again every `every` ms while the page is on the screen. */
-export function useLoad(path, every = 0) {
+/**
+ * Loads an address, and again every `every` ms while the page is on the screen. sign: the address can say that nothing changed
+ * (`same`), which costs almost nothing; still, everything is read again every 5 minutes. sign(data) is false when it must be read whole.
+ */
+export function useLoad(path, every = 0, sign = null) {
   const [state, set] = useState({ data: null, error: null, loading: true }), [n, bump] = useState(0), was = useRef(path);
   useEffect(() => {
     if (!path) { set({ data: null, error: null, loading: false }); return undefined; }
-    let live = true, timer;
+    let live = true, timer, sig = '', whole = 0;
     const fresh = was.current !== path; was.current = path;
     set((s) => ({ ...s, loading: true, ...(fresh && { data: null }) }));
+    const ask = async () => {
+      if (!sign) return api(path);
+      const r = await api(`${path}?sig=${Date.now() - whole > 300000 ? '' : encodeURIComponent(sig)}`);
+      if (!r.same) { whole = Date.now(); sig = sign(r) ? r.sig : ''; }
+      return r;
+    };
     const go = async () => {
-      if (document.visibilityState === 'visible') await api(path).then((data) => live && set({ data, error: null, loading: false })).catch((error) => live && set((s) => (s.data && every ? s : { data: null, error, loading: false })));
+      if (document.visibilityState === 'visible') await ask().then((data) => live && !data.same && set({ data: data.list ?? data, error: null, loading: false })).catch((error) => live && set((s) => (s.data && every ? s : { data: null, error, loading: false })));
       if (live && every) timer = setTimeout(go, every);
     };
     go();
     return () => { live = false; clearTimeout(timer); };
-  }, [path, n, every]);
+  }, [path, n, every]); // eslint-disable-line react-hooks/exhaustive-deps
   return { ...state, reload: useCallback(() => bump((x) => x + 1), []) };
 }
 /** Money as it was handed over: $40, or ZiG 1,060 ($40). Also for a payment that was cancelled. */
