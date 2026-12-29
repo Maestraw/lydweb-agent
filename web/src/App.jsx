@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Component, useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Button } from '@mui/material';
 import HomeIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import ChatIcon from '@mui/icons-material/ChatOutlined';
@@ -31,7 +31,13 @@ import Admin from './admin/Admin.jsx';
 
 /** On a device that uses the test server this is always there, also when nobody can sign in, so there is a way back. */
 const Test = () => (inApp && server === 'test' ? <Alert severity="warning" sx={{ borderRadius: 0 }} action={<Button color="inherit" onClick={() => useServer('live')}>Use live</Button>}>Test server {place === 'cloud' ? 'in the cloud' : 'on your computer'}. Nothing here is live.</Alert> : null);
-export default () => <><Test /><Main /></>;
+/** A mistake in a page must never leave a white screen. */
+class Safe extends Component {
+  state = { broken: false };
+  static getDerivedStateFromError() { return { broken: true }; }
+  render() { return this.state.broken ? <Box sx={{ p: 4, textAlign: 'center' }}><Typography sx={{ mb: 2 }}>Something went wrong on this page. Nothing you saved is lost.</Typography><Button variant="contained" onClick={() => { location.hash = 'home'; location.reload(); }}>Open the start page</Button></Box> : this.props.children; }
+}
+export default () => <><Test /><Safe><Main /></Safe></>;
 function Main() {
   const [me, setMe] = useState(undefined), [failed, setFailed] = useState(null);
   const [hash, setHash] = useState(() => location.hash.slice(1));

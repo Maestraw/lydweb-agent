@@ -56,7 +56,7 @@ export function useLoad(path, every = 0, sign = null) {
       return r;
     };
     const go = async () => {
-      if (document.visibilityState === 'visible') await ask().then((data) => live && !data.same && set({ data: data.list ?? data, error: null, loading: false })).catch((error) => live && set((s) => (s.data && every ? s : { data: null, error, loading: false })));
+      if (document.visibilityState === 'visible') await ask().then((data) => live && !data.same && set({ data: sign ? data.list ?? data : data, error: null, loading: false })).catch((error) => live && set((s) => (s.data && every ? s : { data: null, error, loading: false })));
       if (live && every) timer = setTimeout(go, every);
     };
     go();
