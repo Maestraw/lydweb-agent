@@ -1,0 +1,5 @@
+# Builds the connector's image: see "The live server" in the README.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -f, connector/Dockerfile, -t, 'us-central1-docker.pkg.dev/$PROJECT_ID/lydweb/connector:${_V}', .]
+images: ['us-central1-docker.pkg.dev/$PROJECT_ID/lydweb/connector:${_V}']

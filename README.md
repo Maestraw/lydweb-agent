@@ -113,8 +113,15 @@ What a new project needs once: `firebase functions:secrets:set GEMINI_API_KEY`, 
 site `lydweb-agent`, and for the account `lydweb-products` the roles `eventarc.eventReceiver` on the project and `run.invoker` on
 the service `agentanswer` (without it the agent never answers: 403 in its log). The admin account is made with `server/admin.js`.
 
-**Not live yet: the connector**, so no WhatsApp can be linked there. It runs on a small always-on machine (`connector/Dockerfile`, built
-from this folder), with its own service account that may only use Firestore, and `SESSION_KEY` as a secret.
+The connector runs on the always-on machine `lydweb-connector` (Google's free size, `us-central1-a`). Nothing can connect to it. Its account may
+only use the database, write logs and read `AGENT_SESSION_KEY`; without that key every WhatsApp must be linked again. `connector/machine.sh` is
+what it does when it starts. A new version (give it the next number):
+
+```
+gcloud builds submit --config connector/build.yaml --substitutions _V=2 .
+gcloud compute instances add-metadata lydweb-connector --zone us-central1-a --metadata image=us-central1-docker.pkg.dev/<project>/lydweb/connector:2
+gcloud compute instances reset lydweb-connector --zone us-central1-a
+```
 
 The Android app uses the live server. The admin can switch one device to the test server and back under Settings; the test server is
 `npm start` on the computer it is plugged into (`adb reverse tcp:5031 tcp:5031`).
