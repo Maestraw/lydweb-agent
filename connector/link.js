@@ -1,6 +1,6 @@
 // One business's WhatsApp: passes on what comes in, sends what is waiting to go out.
 import makeWASocket, { Browsers, jidNormalizedUser, normalizeMessageContent, getContentType } from 'baileys';
-import { receive, personWrote, sentResult, shopRef } from '../server/queue.js';
+import { receive, personWrote, sentResult, shopRef, refused } from '../server/queue.js';
 import { session } from './sessions.js';
 import { drawPdf } from './pdf.js';
 
@@ -50,6 +50,7 @@ export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, e
   let linkedAt = since, fresh = false;
 
   // ---------- sending ----------
+  const given = new Map(); // handed to WhatsApp, by its own id
   let working = false, slowAt = 0;
   /** Answers go first. One of many (a notice, reminders) waits its turn, or WhatsApp takes the number for a spammer. */
   const next = () => { const all = [...queue]; return all.find(([, m]) => !m.slow) ?? (Date.now() >= slowAt ? all[0] : null); };
@@ -68,8 +69,10 @@ export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, e
           mine.add(m.waId); if (mine.size > 3000) mine.delete(mine.values().next().value);
           // Without its file the words still say everything, so they go out alone when it cannot be drawn.
           const file = m.pdf && await drawPdf(m.pdf).catch((e) => console.error(linkId, 'drawing', e.message));
+          let done; if (m.chat) { const on = new Promise((r) => { done = r; }); given.set(m.waId, { id, chat: m.chat, plan: m.plan, on }); if (given.size > 500) given.delete(given.keys().next().value); }
           await sock.sendMessage(m.to, file ? { document: file, mimetype: 'application/pdf', fileName: m.pdf.file, caption: m.text } : { text: m.text }, { messageId: m.waId });
           for (let i = 0; ; i++) { try { await sentResult(fs, shop, id, m.chat, 'sent', '', m.plan); break; } catch (e) { if (i > 3) throw e; await sleep(500 * (i + 1)); } }
+          done?.();
         } catch (e) {
           console.error(linkId, 'sending', e.message);
           m.tries += 1;
@@ -78,6 +81,14 @@ export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, e
         }
       }
     } finally { working = false; }
+  }
+  /** What WhatsApp says about a message after taking it: refused (0), on the server (2), on their phone (3), read (4). */
+  async function heard({ key, update }) {
+    const one = given.get(key?.id), n = update?.status; if (!one || n === undefined || n === null) return;
+    const code = String(update.messageStubParameters?.[0] ?? ''); console.log(linkId, 'message', one.id.slice(-6), n === 0 ? `REFUSED ${code}` : `status ${n}`);
+    if (n !== 0) return;
+    given.delete(key.id); await one.on; // so that "sent" is not written over it
+    await refused(fs, shop, one.id, one.chat, one.plan, code === '463' || update.messageStubParameters?.[1] ? 'WhatsApp does not let this number write to this person now. Write to them from the phone.' : `WhatsApp refused it${code && ` (${code})`}`);
   }
   const watch = () => { watching ??= shopRef(fs, shop).collection('outbox').where('state', '==', 'waiting').where('link', '==', linkId).onSnapshot((s) => {
     for (const c of s.docChanges()) if (c.type === 'added') queue.set(c.doc.id, { ...c.doc.data() });
@@ -91,9 +102,11 @@ export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, e
     const asked = { code: false };
     const now = sock = connect({ auth: s.auth, logger, browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, syncFullHistory: false, shouldSyncHistoryMessage: () => false, emitOwnEvents: false, getMessage: async () => undefined });
     now.ev.on('creds.update', () => s.save().catch((e) => console.error(linkId, 'saving the link', e.message)));
+    now.ev.on('messages.update', (all) => { for (const u of all) heard(u).catch((e) => console.error(linkId, 'refused', e.message)); });
     now.ev.on('messages.upsert', ({ messages }) => { for (const m of messages) save(m); });
     now.ev.on('connection.update', (u) => changed(u).catch((e) => console.error(linkId, 'link', e.message)));
     async function changed(u) {
+      if (u.reachoutTimeLock) console.log(linkId, 'WhatsApp limits this number', JSON.stringify(u.reachoutTimeLock));
       if (stopped || now !== sock) return;
       if (u.qr) {
         fresh = true;

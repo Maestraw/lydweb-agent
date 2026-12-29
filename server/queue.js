@@ -104,6 +104,12 @@ export async function sentResult(fs, shop, id, chat, state, error = '', plan = n
   if (chat) b.set(chatRef(fs, shop, chat).collection('messages').doc(id), { state, ...(error && { error }) }, { merge: true });
   await b.commit();
 }
+/** WhatsApp took a message and refused it a moment later. It counts for the day's limit all the same. */
+export async function refused(fs, shop, id, chat, plan, why) {
+  const b = fs.batch(); b.set(chatRef(fs, shop, chat).collection('messages').doc(id), { state: 'failed', error: why }, { merge: true });
+  if (plan?.run) b.set(shopRef(fs, shop).collection('runs').doc(plan.run), { sent: fs.add(-1), failed: fs.add(1), problems: fs.union({ name: plan.name, why }) }, { merge: true });
+  await b.commit();
+}
 /** The number that tells somebody of the business: not their own, because WhatsApp does not ring for a message to yourself. */
 export async function alertFrom(fs, shop, to, asked) {
   const on = (await numbers(fs, shop)).filter((l) => l.state === 'on'), others = on.filter((l) => l.phone !== to);
