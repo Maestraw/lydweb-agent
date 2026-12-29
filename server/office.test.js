@@ -22,6 +22,17 @@ test('only the admin gets in, and nobody can make themselves one', async () => {
   await people.admin({ login, password: 'second password' }); await person()('POST', '/login', { login, password: 'first password' }, 401); boss = await enter('second password');
 });
 
+test('the admin opens a business and gives new passwords, and the history says so', async () => {
+  const a = await business('gym'), b = await business('gym'), { session } = await person()('POST', '/login', { login, password: 'second password' }), as = (shop, s = session) => person(s, { 'X-Shop': shop });
+  const c = await a.call('POST', '/customers', { name: 'Rudo', phone: tel() }), v = as(a.id); assert.deepEqual([(await v('GET', '/me')).shop.name, (await v('GET', '/me')).user.visiting, (await v('GET', '/customers')).map((x) => x.id)], ['Test gym', true, [c.id]]); assert.deepEqual(await as(b.id)('GET', '/customers'), []);
+  await v('PUT', '/shop', { on: true }); await boss('POST', `/admin/shops/${a.id}/open`, {}); await as('nothing-here')('GET', '/me', undefined, 404); await boss('POST', '/admin/shops/nothing-here/open', {}, 404);
+  // The same words from an owner open nothing: they stay in their own business.
+  assert.deepEqual(await as(a.id, b.session)('GET', '/customers'), []); await as(a.id, b.session)('GET', `/customers/${c.id}`, undefined, 404); await person(undefined, { 'X-Shop': a.id })('GET', '/me', undefined, 401);
+  const owner = (await get(a.id)).people[0], path = `/admin/shops/${a.id}/people/${owner.id}/password`; await b.call('POST', path, { password: 'stolen password' }, 404); await boss('POST', path, { password: 'short' }, 400); await boss('POST', path, {}, 400); await boss('POST', `/admin/shops/${b.id}/people/${owner.id}/password`, { password: 'wrong business' }, 404);
+  await boss('POST', path, { password: 'kepa-7263-tumi' }); await person()('POST', '/login', { login: a.login, password: 'long enough' }, 401); await person()('POST', '/login', { login: a.login, password: 'kepa-7263-tumi' });
+  const log = (await v('GET', '/log')).map((l) => `${l.who}: ${l.what}`).join('|'); for (const x of ['Switched the agent on', 'Opened the account', 'Gave Owner a new password']) assert.ok(log.includes(`Boss (Lydweb): ${x}`), x); assert.doesNotMatch(log, /kepa/);
+});
+
 test('every payment says how and in which currency', async () => {
   assert.throws(() => took({ amount: 5, currency: 'USD' }), /payment method/); assert.throws(() => took({ amount: 5, method: 'cash' }), /currency/); assert.throws(() => took({ amount: 5, method: 'cash', currency: 'ZWG' }), /ZiG makes \$1/); assert.throws(() => took({ amount: 5, method: 'constructor', currency: 'USD' })); assert.throws(() => took({ amount: 0, method: 'cash', currency: 'USD' }));
   const z = took({ amount: '1060', method: 'ecocash', currency: 'ZWG', rate: '26.5' }); assert.deepEqual([z.amount, z.given, z.rate], [4000, 106000, 26.5]); assert.equal(paidWords(z), 'ZiG 1,060 ($40)'); assert.equal(upTo({ amount: 4001, currency: 'ZWG' }, 4000), 4000); assert.equal(upTo({ amount: 4001, currency: 'USD' }, 4000), 4001);

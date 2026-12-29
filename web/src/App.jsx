@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Box, Button } from '@mui/material';
+import { Alert, Box, Button } from '@mui/material';
 import HomeIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import ChatIcon from '@mui/icons-material/ChatOutlined';
 import JobsIcon from '@mui/icons-material/AssignmentOutlined';
@@ -11,7 +11,7 @@ import RemindIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import NoticeIcon from '@mui/icons-material/CampaignOutlined';
 import ReportIcon from '@mui/icons-material/BarChartOutlined';
 import { Typography } from './components/text.jsx';
-import { api, session, useLoad } from './api.js';
+import { api, session, visit, useLoad } from './api.js';
 import { Ctx } from './ctx.js';
 import { Loading } from './components/kit.jsx';
 import { Frame } from './components/frame.jsx';
@@ -38,8 +38,9 @@ export default function App() {
   if (failed && !me) return <Box sx={{ p: 4, textAlign: 'center' }}><Typography sx={{ mb: 2 }}>{failed.message}</Typography><Button variant="contained" onClick={refresh}>Try again</Button></Box>;
   if (me === undefined) return <Loading />;
   if (!me) return <SignIn onDone={refresh} />;
-  const leave = () => { session.set(null); location.hash = ''; setMe(null); };
-  if (me.admin) return <Admin me={me} hash={hash} onOut={leave} />;
+  const leave = () => { session.set(null); visit.set(null); location.hash = ''; setMe(null); };
+  const enter = async (id) => { await api(`/admin/shops/${id}/open`, {}); visit.set(id); location.hash = 'home'; await refresh(); }, back = () => { const id = visit.get(); visit.set(null); setMe(undefined); location.hash = `shops/${id}`; refresh(); };
+  if (me.admin) return <Admin me={me} hash={hash} onOut={leave} enter={enter} />;
   const { user, shop, type } = me, owner = user.role === 'owner', unread = (chats.data ?? []).filter((c) => c.needs).length;
   // key: [label, icon, page]
   const pages = { home: ['Home', HomeIcon, Home], chats: ['Chats', ChatIcon, Chats], jobs: [type.jobs.label[1], JobsIcon, Jobs], customers: [type.customer[1], PeopleIcon, Customers], ...(type.members && { reminders: ['Reminders', RemindIcon, Reminders] }), ...(type.members && owner && { notices: ['Notices', NoticeIcon, Notices], reports: ['Reports', ReportIcon, Reports] }), ...(owner && { prices: [type.items.label, PriceIcon, Prices], agent: ['Agent', AgentIcon, Agent], settings: ['Settings', SettingsIcon, Settings] }) };
@@ -47,7 +48,7 @@ export default function App() {
   const go = (k) => { location.hash = k; };
   return (
     <Ctx.Provider value={{ me: user, owner, shop, type, today: me.today, link: me.link, numbers: me.numbers ?? [], reload: refresh, go, chats }}>
-      <Frame sub={shop.name} user={user.name} role={owner ? 'Owner' : 'Staff'} pages={pages} at={key} go={go} dot={unread ? 'chats' : null} onOut={leave}><Page key={key} arg={arg} /></Frame>
+      <Frame sub={shop.name} user={user.name} role={user.visiting ? 'In their account' : owner ? 'Owner' : 'Staff'} pages={pages} at={key} go={go} dot={unread ? 'chats' : null} onOut={leave}>{user.visiting && <Alert severity="info" sx={{ mb: 2 }} action={<Button onClick={back}>Back to Lydweb</Button>}>You are in the account of {shop.name}. What you do here is real, and is written in their history.</Alert>}<Page key={key} arg={arg} /></Frame>
     </Ctx.Provider>
   );
 }

@@ -23,7 +23,7 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'private, no-store' }).vary('Origin');
     if (pages.includes(req.headers.origin)) {
       res.set('Access-Control-Allow-Origin', req.headers.origin);
-      if (req.method === 'OPTIONS') return res.set({ 'Access-Control-Allow-Headers': 'authorization, content-type, x-app', 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Max-Age': '7200' }).sendStatus(204);
+      if (req.method === 'OPTIONS') return res.set({ 'Access-Control-Allow-Headers': 'authorization, content-type, x-app, x-shop', 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE', 'Access-Control-Max-Age': '7200' }).sendStatus(204);
     }
     return next(req.method !== 'GET' && req.headers['x-app'] !== 'lydweb' ? problem(403, 'Forbidden') : undefined);
   });
@@ -34,24 +34,35 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   const slow = (key, n) => { const now = Date.now(), had = (recent.get(key) ?? []).filter((t) => now - t < 3600e3); if (had.length >= n) fail(429, 'Too many tries. Wait a while and try again.'); if (recent.size > 5000) recent.clear(); recent.set(key, [...had, now]); };
   const from = (req) => String(req.headers['x-forwarded-for']?.split(',').at(-1) ?? req.socket.remoteAddress).trim();
   const open = (method, path, fn) => app[method](`/api${path}`, async (req, res) => res.json((await fn(req)) ?? { ok: true }));
+  const idOf = (v) => (/^[\w~-]{1,140}$/.test(v ?? '') ? v : fail(404, 'Not found'));
   /** fn(q): q.user, q.shopId, q.shop (the record), q.book, q.body, q.params, q.query */
   const route = (method, path, who, fn) => app[method](`/api${path}`, async (req, res) => {
     req.user = await people.who(req.headers.authorization) ?? fail(401, 'Please sign in.');
+    // The admin may open any business and then has what its owner has. The name says so in the history of the business.
+    const visit = req.user.role === 'admin' && req.headers['x-shop'] ? idOf(req.headers['x-shop']) : null;
+    if (visit) req.user = { ...req.user, role: 'owner', shop: visit, name: `${req.user.name} (Lydweb)`, visiting: true };
     if (!who.includes(req.user.role)) fail(403, 'Only the owner can do this.');
     req.shopId = req.user.shop;
-    req.shop = (await shopRef(fs, req.shopId).get()).data() ?? fail(401, 'Please sign in.');
+    req.shop = (await shopRef(fs, req.shopId).get()).data() ?? fail(visit ? 404 : 401, visit ? 'Not found' : 'Please sign in.');
     req.book = createBook(fs, req.shopId, req.shop);
     req.body ??= {};
     res.json((await fn(req)) ?? { ok: true });
   });
 
   // ---------- Lydweb's own side ----------
-  const office = createOffice({ fs }), idOf = (v) => (/^[\w~-]{1,140}$/.test(v ?? '') ? v : fail(404, 'Not found'));
+  const office = createOffice({ fs });
   /** Only for the admin. Somebody else hears that there is nothing here. */
   const admin = (method, path, fn) => open(method, `/admin${path}`, async (req) => { const u = await people.who(req.headers.authorization) ?? fail(401, 'Please sign in.'); if (u.role !== 'admin') fail(404, 'Not found'); req.user = u; req.body ??= {}; return fn(req); });
-  app.get('/api/me', async (req, res, next) => { const u = await people.who(req.headers.authorization); return u?.role === 'admin' ? res.json({ admin: true, user: { name: u.name, role: u.role }, today: today(), rates: (await office.settings()).rates }) : next(); });
+  app.get('/api/me', async (req, res, next) => { const u = await people.who(req.headers.authorization); return u?.role === 'admin' && !req.headers['x-shop'] ? res.json({ admin: true, user: { name: u.name, role: u.role }, today: today(), rates: (await office.settings()).rates }) : next(); });
   admin('get', '/overview', () => office.overview());
-  admin('get', '/shops/:id', async (q) => { const id = idOf(q.params.id), s = await office.shop(id); return { ...s, people: (await people.team(id)).map(({ name, login, role, active }) => ({ name, login, role, active })) }; });
+  admin('get', '/shops/:id', async (q) => { const id = idOf(q.params.id), s = await office.shop(id); return { ...s, people: (await people.team(id)).map(({ id: user, name, login, role, active }) => ({ id: user, name, login, role, active })) }; });
+  const visitLog = async (q, what) => { const id = idOf(q.params.id); if (!(await shopRef(fs, id).get()).exists) fail(404, 'Not found'); await shopRef(fs, id).collection('log').add({ at: Date.now(), who: `${q.user.name} (Lydweb)`, what }); };
+  admin('post', '/shops/:id/open', (q) => visitLog(q, 'Opened the account'));
+  /** Signs them out everywhere; they come back in with the new password. */
+  admin('post', '/shops/:id/people/:user/password', async (q) => {
+    const id = idOf(q.params.id), user = idOf(q.params.user), one = (await people.team(id)).find((p) => p.id === user) ?? fail(404, 'Not found'); if (!q.body.password) fail(400, 'Enter the new password.');
+    await people.change(id, user, { password: q.body.password }, q.user); await visitLog(q, `Gave ${one.name} a new password`);
+  });
   admin('post', '/shops', async (q) => {
     const b = q.body, tel = phone(b.contactPhone) ?? (String(b.login).includes('@') ? fail(400, 'Enter the WhatsApp number the invoices go to.') : phone(b.login)); cents(b.setup, 'setup fee') ?? fail(400, 'Enter the setup fee.'); cents(b.monthly, 'monthly fee') ?? fail(400, 'Enter the monthly fee.'); if (b.next && !isDay(b.next)) fail(400, 'That day does not look right.'); // before anything is made
     const id = await makeShop(b), r = await office.saveAccount(id, { contact: b.person, phone: tel, setup: b.setup, monthly: b.monthly, next: b.next, first: b.first, send: b.send }, q.user.name);

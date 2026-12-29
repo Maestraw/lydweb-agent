@@ -3,12 +3,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 const SERVER = location.hostname === 'localhost' && !import.meta.env.VITE_LIVE ? 'http://localhost:5031/demo-lydweb-agent/africa-south1/agent' : 'https://africa-south1-project-14189b3c-4261-408c-b93.cloudfunctions.net/agent';
 /** The signed-in session, kept in this browser until they sign out or it runs out after 12 hours. */
 export const session = { get: () => localStorage.getItem('session'), set: (v) => (v ? localStorage.setItem('session', v) : localStorage.removeItem('session')) };
+/** The business the admin has opened, until they go back or close the page. */
+export const visit = { get: () => sessionStorage.getItem('visit'), set: (v) => (v ? sessionStorage.setItem('visit', v) : sessionStorage.removeItem('visit')) };
 export async function api(path, body, method) {
-  const mine = session.get(), headers = { 'Content-Type': 'application/json', 'X-App': 'lydweb', ...(mine && { Authorization: `Session ${mine}` }) };
+  const mine = session.get(), headers = { 'Content-Type': 'application/json', 'X-App': 'lydweb', ...(mine && { Authorization: `Session ${mine}` }), ...(mine && visit.get() && !path.startsWith('/admin') && { 'X-Shop': visit.get() }) };
   const res = await fetch(`${SERVER}/api${path}`, { method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body) })
     .catch(() => { throw new Error('No connection. Check the internet and try again.'); });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) { if (res.status === 401 && mine && path !== '/login') { session.set(null); dispatchEvent(new Event('signed-out')); } throw Object.assign(new Error(json.error || 'Something went wrong.'), { status: res.status }); }
+  if (!res.ok) { if (res.status === 401 && mine && path !== '/login') { session.set(null); visit.set(null); dispatchEvent(new Event('signed-out')); } throw Object.assign(new Error(json.error || 'Something went wrong.'), { status: res.status }); }
   if (json.session) session.set(json.session);
   return json;
 }

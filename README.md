@@ -79,6 +79,9 @@ settings (`server/office.js`, `web/src/admin/`). No page can make somebody an ad
 read -rs P && printf %s "$P" | GOOGLE_CLOUD_PROJECT=<project> node server/admin.js <phone or email> "<name>"
 ```
 
+The admin can give anybody a new password and open any business (header `X-Shop`): there they can do what its owner can, and the
+history of the business shows it with the admin's name.
+
 A new business gets its first invoice at once (setup fee, and the first month when it starts that day). After that
 `agentMorning` makes an invoice each month and `agentSweep` sends it on WhatsApp between 8:00 and 18:00, from the linked
 number chosen under Settings, as a PDF (`connector/pdf.js`; only its words are stored). When a payment is recorded, the invoice with the
