@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "npm --prefix web run build",
-    "start": "npm run build && sh firebase.sh emulators:start --import=data/emulator --export-on-exit=data/emulator",
+    "start": "npm run build && sh start.sh",
     "whatsapp": "npm --prefix connector start",
     "test": "sh firebase.sh emulators:exec --only auth,firestore \"sh test.sh\""
   },

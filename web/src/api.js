@@ -35,3 +35,5 @@ export const day = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-
 export const ago = (t) => { const d = new Date(t), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
 export const qty = (q) => String(q);
 export const METHODS = [['cash', 'Cash'], ['ecocash', 'EcoCash'], ['innbucks', 'InnBucks'], ['bank', 'Bank transfer'], ['card', 'Card']];
+/** A moment in words: today 14:20, tomorrow 09:12, Fri 1 Jan 10:05. */
+export const when = (t) => { const d = new Date(t), days = Math.round((new Date(d).setHours(12, 0, 0, 0) - new Date().setHours(12, 0, 0, 0)) / 864e5), h = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); return `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${h}`; };

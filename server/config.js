@@ -11,7 +11,11 @@ export const CONFIG = {
   FREE_REPLIES: num('FREE_REPLIES', 500), // agent replies a month for a new business
   PAUSE_HOURS: num('PAUSE_HOURS', 4), // the agent keeps quiet this long after a person wrote in a chat
   STALE_HOURS: num('STALE_HOURS', 12), // older messages, found when WhatsApp was away, are shown but not answered
-  NUMBERS: num('NUMBERS', 5), // most WhatsApp numbers for one business
+  NUMBERS: num('NUMBERS', 30), // most WhatsApp numbers for one business
   LATE_REMINDERS: num('LATE_REMINDERS', 4), // then the agent stops reminding somebody who does not pay
+  DAILY: num('DAILY', 10), // reminders and notices a day from one WhatsApp number, until the owner changes it
+  DAILY_MOST: num('DAILY_MOST', 20), // and what they can change it to
+  KEEP_DAYS: num('KEEP_DAYS', 90), // how long the records of the sending are kept
+  KEEP_WAITING: num('KEEP_WAITING', 7), // days a message waits for WhatsApp to be linked again
   MAX_TEXT: num('MAX_TEXT', 4000),
 };

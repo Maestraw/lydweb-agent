@@ -2,7 +2,8 @@
 import { PERIOD } from './types.js';
 import { CONFIG } from './config.js';
 import { newId, fail, text, today, isDay, niceDay, addTime, fill, usd } from './util.js';
-import { shopRef, notify } from './queue.js';
+import { shopRef, chatRef, notify } from './queue.js';
+import { createPlan } from './plan.js';
 
 const SOON = 7, METHODS = { cash: 'Cash', ecocash: 'EcoCash', innbucks: 'InnBucks', bank: 'Bank transfer', card: 'Card' };
 const times = (p, n) => ({ months: (p.months ?? 0) * n, days: (p.days ?? 0) * n });
@@ -41,13 +42,14 @@ export function createMembers(fs, shopId, shop, type, read) {
 
   // ---------- reminders ----------
   const words = (c, kind) => { const s = standing(shop, c); return fill(shop.texts?.[kind] ?? type.remind[kind], { name: first(c), shop: shop.name, date: c.paidUntil ? niceDay(c.paidUntil) : '', debt: c.debt > 0 ? `You also have an old balance of ${usd(c.debt)}.` : '', price: s.price ? usd(s.price) : '', owed: s.owed ? usd(s.owed) : 'your next payment', pay: shop.payment ? `How to pay: ${shop.payment.replace(/\.$/, '')}.` : '' }); };
-  /** Sends one, and notes it. The name of the message is always the same, so it cannot go twice on one day. */
-  async function sendOne(c, kind, by, slow) {
-    const id = `r-${c.id}-${kind === 'late' ? today() : kind === 'debt' ? `${today()}-debt` : `${c.paidUntil}-${kind}`}`, body = words(c, kind), why = await notify(fs, shopId, { phone: c.phone, name: c.name, text: body, id, slow });
+  const plan = createPlan(fs, shopId, shop);
+  /** Sends one, and notes it. The name of the message is always the same, so it cannot go twice on one day. how: { link, plan } */
+  async function sendOne(c, kind, by, how) {
+    const id = `r-${c.id}-${kind === 'late' ? today() : kind === 'debt' ? `${today()}-debt` : `${c.paidUntil}-${kind}`}`, why = await notify(fs, shopId, { phone: c.phone, name: c.name, text: words(c, kind), id, slow: true, ...how });
     if (why) return why;
     const b = fs.batch();
     b.update(customers.doc(c.id), { reminded: today(), ...(kind === 'before' ? { remBefore: c.paidUntil } : kind === 'due' ? { remDue: c.paidUntil } : kind === 'debt' ? { remDebtTimes: (c.remDebtTimes ?? 0) + (c.reminded === today() ? 0 : 1) } : { remLate: today(), remFor: c.paidUntil, remTimes: c.remLate === today() ? c.remTimes ?? 1 : (c.remFor === c.paidUntil ? c.remTimes ?? 0 : 0) + 1 }) });
-    b.set(ref.collection('reminders').doc(id), { customer: c.id, name: c.name, kind, text: body, day: today(), at: Date.now(), by });
+    b.set(ref.collection('reminders').doc(id), { customer: c.id, name: c.name, kind, day: today(), at: Date.now(), by }); // the words are in the chat
     await b.commit();
     return null;
   }
@@ -57,19 +59,51 @@ export function createMembers(fs, shopId, shop, type, read) {
     const all = await withDebt(customers.where('paidUntil', '<=', addTime(today(), { days: rulesOf(shop).before })).orderBy('paidUntil', 'desc').limit(2000));
     return all.map((c) => ({ ...dress(c), kind: due(shop, c) })).filter((c) => c.kind && c.phone).map((c) => ({ ...c, text: words(c, c.kind) }));
   }
-  /** Everybody who is due, or only those chosen. */
-  async function remindAll(by, only) {
-    const all = (await toRemind()).filter((c) => !only || only.includes(c.id)), skipped = []; let sent = 0;
-    for (const c of all) { const why = await sendOne(c, c.kind, by, all.length > 3); if (why) skipped.push({ name: c.name, why }); else sent++; if (/not linked/.test(why ?? '')) break; }
-    return { sent, skipped };
+  /** The number each of them wrote to, so they hear from the one they know. */
+  const withLinks = async (list) => { const out = []; for (let i = 0; i < list.length; i += 300) { const part = list.slice(i, i + 300), got = await fs.getAll(...part.map((c) => chatRef(fs, shopId, c.id)), { fieldMask: ['link', 'stopped'] }); part.forEach((c, n) => { if (!got[n].data()?.stopped) out.push({ ...c, chatLink: got[n].data()?.link }); }); } return out; };
+  const ORDER = { due: 0, before: 1, late: 2, debt: 3 }, item = (c, more) => ({ id: `${shopId}~r~${c.id}`, customer: c.id, name: c.name, kind: 'reminder', chatLink: c.chatLink, ...more }), run = () => ({ id: `r-${today()}`, kind: 'reminders', title: 'Reminders' });
+  /** Everybody who is due gets a time. auto: the clock did it, and it stops when the owner switches that off. */
+  async function planReminders(auto = false) {
+    const all = await withLinks((await toRemind()).sort((a, b) => ORDER[a.kind] - ORDER[b.kind]));
+    return all.length ? plan.plan(all.map((c) => item(c, { auto })), run()) : { planned: 0 };
   }
-  /** Now, by hand, whether it is due or not. */
+  /** Who should be reminded, with the time each was given, if any. */
+  async function ready() { const all = await toRemind(), got = all.length ? await fs.getAll(...all.map((c) => fs.collection('agentSends').doc(item(c).id)), { fieldMask: ['at'] }) : []; return all.map((c, i) => ({ ...c, at: got[i].data()?.at ?? null })); }
+  const byHand = (c) => { const s = standing(shop, c).state; return c.debt > 0 && (s === 'ok' || s === 'none' || !goesOn(planOf(shop, c))) ? 'debt' : c.paidUntil < today() ? 'late' : c.paidUntil === today() ? 'due' : 'before'; };
+  /** Now, by hand, whether it is due or not; or tomorrow, when every number has sent all it may today. */
   async function remind(id, by) {
     const c = await read(customers.doc(id)) ?? fail(404, 'Not found');
     if (c.left || (!c.paidUntil && !c.debt)) fail(400, 'They have no plan to remind them of.');
-    const s = standing(shop, c).state, debt = c.debt > 0 && (s === 'ok' || s === 'none' || !goesOn(planOf(shop, c)));
-    const why = await sendOne(c, debt ? 'debt' : c.paidUntil < today() ? 'late' : c.paidUntil === today() ? 'due' : 'before', by, false);
-    if (why) fail(400, `Not sent: ${why}.`);
+    if (c.reminded === today()) fail(400, 'They already got a reminder today.');
+    const [w] = await withLinks([c]); if (!w) fail(400, 'Not sent: they asked not to get messages.');
+    const place = await plan.takeNow(w.chatLink); if (place?.why) fail(400, `Not sent: ${place.why}.`);
+    const waits = await fs.collection('agentSends').doc(item(c).id).get();
+    if (!place) { if (waits.exists) return { at: waits.data().at }; const r = await plan.plan([item(w, { hand: true })], run()); if (r.why) fail(400, `Not sent: ${r.why}.`); return { at: r.last }; }
+    const why = await sendOne(c, byHand(c), by, { link: place.link, plan: { run: null, day: place.day, key: place.key, name: c.name } });
+    if (why) { await plan.giveBack([{ day: place.day, via: place.key, slot: place.slot }]); fail(400, `Not sent: ${why}.`); }
+    if (waits.exists) await plan.stop([{ id: waits.id, ...waits.data() }]);
+    return { at: null };
+  }
+  /** One whose time has come. Everything is looked at again: they may have paid, left, or the notice may be gone. */
+  async function sendPlanned(x, how) {
+    const c = await read(customers.doc(x.customer)); if (!c || c.left) return { skip: 'no longer a member' };
+    let why;
+    if (x.kind === 'notice') {
+      const n = (shop.notices ?? []).find((y) => y.id === x.notice); if (!n || (n.until && n.until < today())) return { skip: 'the notice was taken down' };
+      if (!AUDIENCE[n.to](dress(c))) return { skip: 'the notice is not for them any more' };
+      why = await notify(fs, shopId, { phone: c.phone, name: c.name, id: `o-${n.id}-${c.id}`, text: `*${n.title}*\n${n.body}\n${shop.name}`, slow: true, ...how });
+    } else {
+      const kind = x.hand ? (standing(shop, c).state === 'ok' && !c.debt ? null : byHand(c)) : due(shop, c); if (!kind) return { skip: 'they paid, or were reminded already' };
+      why = await sendOne(c, kind, x.auto ? 'the agent' : 'your team', how);
+    }
+    return why ? (/asked not/.test(why) ? { skip: why } : { fail: why }) : { sent: true };
+  }
+  /** After the owner changed the rules: those that wait get new times, or are taken back. */
+  async function rulesChanged(old) {
+    const r = rulesOf(shop), o = createPlan(fs, shopId, { remind: old }).rules, same = ['from', 'to', 'limit'].every((k) => o[k] === plan.rules[k]) && String(o.days) === String(plan.rules.days);
+    if (!r.auto && old?.auto) await plan.stop((await plan.mine()).filter((x) => x.auto));
+    if (!same) await plan.again();
+    return r.auto ? planReminders(true) : null;
   }
 
   // ---------- receipts ----------
@@ -92,16 +126,17 @@ export function createMembers(fs, shopId, shop, type, read) {
   }
   const noticeOf = async (id) => ((await ref.get()).data().notices ?? []).find((n) => n.id === id) ?? fail(404, 'Not found');
   const reach = async () => { const all = await members(); return Object.fromEntries(Object.entries(AUDIENCE).map(([k, f]) => [k, all.filter(f).length])); };
-  /** Sends a notice to members on WhatsApp, slowly. Pressing twice does not send twice. */
+  /** Gives everybody it is for a time. Pressing twice does not send twice. */
   async function sendNotice(id) {
-    const n = await noticeOf(id), to = (await members()).filter(AUDIENCE[n.to]), skipped = []; let sent = 0;
+    const n = await noticeOf(id); if (n.sentOn) fail(400, 'This notice was sent already.');
+    const to = await withLinks((await members()).filter(AUDIENCE[n.to]));
     if (!to.length) fail(400, 'There is nobody to send it to.');
-    for (let i = 0; i < to.length; i += 10) for (const [c, why] of await Promise.all(to.slice(i, i + 10).map(async (c) => [c, await notify(fs, shopId, { phone: c.phone, name: c.name, id: `o-${id}-${c.id}`, text: `*${n.title}*\n${n.body}\n${shop.name}`, slow: true })]))) if (why) skipped.push({ name: c.name, why }); else sent++;
-    if (!sent) fail(400, `Not sent: ${skipped[0].why}.`);
-    await change((all) => all.map((x) => (x.id === id ? { ...x, sent, sentOn: today() } : x)));
-    return { sent, skipped };
+    const r = await plan.plan(to.map((c) => ({ id: `${shopId}~n~${id}~${c.id}`, customer: c.id, name: c.name, kind: 'notice', notice: id, chatLink: c.chatLink })), { id: `n-${id}`, kind: 'notice', title: n.title });
+    if (r.why) fail(400, `Not sent: ${r.why}.`);
+    await change((all) => all.map((x) => (x.id === id ? { ...x, sent: to.length, sentOn: today() } : x)));
+    return r;
   }
-  const dropNotice = (id) => change((all) => all.filter((n) => n.id !== id));
+  const dropNotice = async (id) => { await change((all) => all.filter((n) => n.id !== id)); await plan.stop(await plan.waitingOf(`n-${id}`)); };
 
   // ---------- the first screen and the report ----------
   const paidBetween = (from, to) => list(payments.where('day', '>=', from).where('day', '<=', to).limit(10000));
@@ -121,5 +156,5 @@ export function createMembers(fs, shopId, shop, type, read) {
     const by = (f) => Object.values(mine.reduce((o, p) => { const k = f(p); o[k] ??= { name: k, n: 0, total: 0 }; o[k].n++; o[k].total += p.amount; return o; }, {})).sort((a, b) => b.total - a.total);
     return { month, taken: sum(mine), payments: mine.length, methods: by((p) => METHODS[p.method] ?? p.method), plans: by((p) => p.item ?? 'Other'), joined, left, reminders, stood: stood.data() ?? null, months: Array.from({ length: 6 }, (_, i) => { const m = addTime(start, { months: i }).slice(0, 7); return { month: m, total: sum(real.filter((p) => p.day.startsWith(m))) }; }) };
   }
-  return { dress, withDebt, toRemind, remindAll, remind, receipt, sendReceipt, saveNotice, sendNotice, dropNotice, reach, overview, report, sentReminders: () => list(ref.collection('reminders').orderBy('at', 'desc').limit(200)) };
+  return { dress, withDebt, ready, planReminders, remind, sendPlanned, rulesChanged, progress: () => plan.progress(), stopRun: async (id) => ({ stopped: await plan.stop(await plan.waitingOf(id)) }), receipt, sendReceipt, saveNotice, sendNotice, dropNotice, reach, overview, report, sentReminders: () => list(ref.collection('reminders').orderBy('at', 'desc').limit(200)) };
 }

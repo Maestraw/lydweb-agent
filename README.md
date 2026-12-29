@@ -27,7 +27,8 @@ real, so link a number that is meant for trying out. It needs two files that are
 - `connector/.env`: `GOOGLE_CLOUD_PROJECT=demo-lydweb-agent`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8115` and
   `SESSION_KEY=` (from `openssl rand -hex 32`)
 
-The emulators start one answer at a time, and do not run the sweep or the gym reminders that go out by themselves (`agentMorning`). In Google Cloud both work as below.
+The emulators start one answer at a time, and do not run the functions that go by the clock. `server/clock.js`, started by
+`npm start`, sends reminders and notices in their place.
 
 ## How it fits together
 
@@ -58,6 +59,13 @@ chats, after somebody of the business wrote, and when it is switched off. Asked 
 
 **Handing over.** Under Agent, Handover, the owner sets who takes over (`alert`, `alertName`). When a customer wants a person, that one gets
 a WhatsApp message from another number than their own, and the customer hears the name; the number only when `alertShare` is on.
+
+**Reminders and notices.** Each WhatsApp number sends 10 a day at most (the owner can change it, up to 20), inside the hours
+and days the owner chose, each at another time. `agentMorning` gives the reminders of the day their times at 5:05; what does not
+fit goes on the next days. `agentSweep` sends each minute what is due, and writes the words only then, so somebody who paid
+meanwhile gets nothing. Numbers are counted by their phone number, so linking one again does not give it a new day. Reminders >
+Progress shows what each number sent and whether everything was done. See the top of `server/plan.js` for what is stored; it is
+deleted after 90 days. Answers, receipts and booking messages do not count and never wait.
 
 **Privacy.** Only the functions and the connector can read Firestore. The WhatsApp links are stored encrypted, with a key that is
 not in Firestore (`SESSION_KEY`; losing it means every business scans again). What customers write goes to Google's Gemini.

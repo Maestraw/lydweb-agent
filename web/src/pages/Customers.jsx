@@ -2,7 +2,7 @@ import { useDeferredValue, useState } from 'react';
 import { Box, Paper, TextField, Button, Divider, ListItemButton, Tabs, Tab } from '@mui/material';
 import { Typography } from '../components/text.jsx';
 import { PageHeader, SearchAdd, Show, Tone, Empty, Form, SimpleDialog, Line, Row, Reason, Choose, DateField, useToast } from '../components/kit.jsx';
-import { api, useLoad, usd, day, newKey, METHODS } from '../api.js';
+import { api, useLoad, usd, day, when, newKey, METHODS } from '../api.js';
 import { useApp } from '../ctx.js';
 
 export const Plan = ({ c }) => (c.state === 'ok' ? <Tone tone="ok">Paid until {day(c.paidUntil)}</Tone> : c.state === 'soon' ? <Tone tone="warn">Ends {day(c.paidUntil)}</Tone> : c.state === 'over' ? <Tone tone="bad">Ended {day(c.paidUntil)}</Tone> : c.state === 'left' ? <Tone>Left {day(c.left)}</Tone> : <Tone>No plan</Tone>);
@@ -37,7 +37,7 @@ function Receipt({ id, onClose, onChanged }) {
 function Card({ id, onClose, onChanged }) {
   const { type, shop, link, go } = useApp(), q = useLoad(`/customers/${id}`), toast = useToast(), [mode, setMode] = useState(''), [paper, setPaper] = useState(null), [busy, setBusy] = useState(false);
   const plans = shop.items.filter((i) => i.price !== ''), fresh = () => { q.reload(); onChanged(); };
-  const act = async (path, body, words) => { setBusy(true); try { await api(`/customers/${id}/${path}`, body); toast(words); fresh(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); setMode(''); } };
+  const act = async (path, body, words) => { setBusy(true); try { const r = await api(`/customers/${id}/${path}`, body); toast(r?.at ? `Your numbers have sent all they may today. This one goes ${when(r.at)}.` : words); fresh(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); setMode(''); } };
   if (paper) return <Receipt id={paper} onClose={() => setPaper(null)} onChanged={fresh} />;
   if (mode === 'edit' && q.data) return <Edit c={q.data} onClose={() => setMode('')} onDone={() => { onClose(); onChanged(); }} />;
   return <SimpleDialog open onClose={onClose} title={q.data?.name ?? '…'}><Show q={q}>{(c) => (mode === 'pay' ? <Pay c={c} onDone={(r) => { setMode(''); fresh(); if (r.id) setPaper(r.id); }} /> : <>

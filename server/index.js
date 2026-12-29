@@ -1,11 +1,13 @@
-// The Cloud Functions. agent: the portal's address. agentAnswer: wakes up for each message. agentSweep: looks for any left behind.
+// The Cloud Functions. agent: the portal's address. agentAnswer: wakes up for each message. agentSweep: every minute, chats left
+// behind and reminders whose time has come. agentMorning: gives the reminders of the day their times.
 import { onRequest } from 'firebase-functions/v2/https';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret, defineString } from 'firebase-functions/params';
 import { fire } from './fire.js';
 import { createApp } from './app.js';
-import { answer, sweep, morning } from './answer.js';
+import { answer, sweep } from './answer.js';
+import { morning, sendDue } from './daily.js';
 import { gemini } from './brain.js';
 import { pretend } from './pretend.js';
 
@@ -20,5 +22,5 @@ export const agentAnswer = onDocumentWritten({ document: 'agentWaiting/{id}', re
   const w = e.data?.after?.data();
   if (w && !w.failed) await answer({ fs: fire().fs, model }, w.shop, w.chat);
 });
-export const agentSweep = onSchedule({ schedule: 'every 1 minutes', region, serviceAccount, secrets: [key], memory: '512MiB', maxInstances: 1, timeoutSeconds: 300 }, () => sweep({ fs: fire().fs, model }).then(() => undefined));
-export const agentMorning = onSchedule({ schedule: '5 9-17 * * *', timeZone: 'Africa/Harare', region, serviceAccount, memory: '512MiB', maxInstances: 1, timeoutSeconds: 540 }, () => morning({ fs: fire().fs }).then(() => undefined));
+export const agentSweep = onSchedule({ schedule: 'every 1 minutes', region, serviceAccount, secrets: [key], memory: '512MiB', maxInstances: 1, timeoutSeconds: 300 }, async () => { const { fs } = fire(); await Promise.all([sweep({ fs, model }), sendDue({ fs })]); });
+export const agentMorning = onSchedule({ schedule: '5 5 * * *', retryCount: 3, timeZone: 'Africa/Harare', region, serviceAccount, memory: '512MiB', maxInstances: 1, timeoutSeconds: 540 }, () => morning({ fs: fire().fs }).then(() => undefined));

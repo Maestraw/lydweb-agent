@@ -5,7 +5,7 @@ import { addTime, today } from './util.js';
 import { isInside, extract } from './extract.js';
 import { find, linked, said, suggest } from './facebook.js';
 import { standing, due } from './members.js';
-import { morning } from './answer.js';
+import { morning, sendDue } from './daily.js';
 import { knows } from './brain.js';
 after(stop);
 const outbox = async (id) => (await fs.collection('agentShops').doc(id).collection('outbox').get()).docs.map((d) => d.data());
@@ -56,7 +56,7 @@ test('gym: plans run by the calendar, early payment adds on, late payment starts
   await g.call('PUT', `/customers/${m.id}`, { name: 'Tatenda', phone: m.phone, paidUntil: addTime(today(), { days: -40 }) });
   assert.deepEqual((await g.call('GET', '/customers?filter=over')).map((c) => c.id), [m.id]); assert.equal((await g.call('GET', '/home')).over, 1);
   await g.call('POST', `/customers/${m.id}/remind`, {}, 400); await online(g.id);
-  await g.call('POST', `/customers/${m.id}/remind`); await g.call('POST', `/customers/${m.id}/remind`);
+  await g.call('POST', `/customers/${m.id}/remind`); await g.call('POST', `/customers/${m.id}/remind`, undefined, 400);
   const sent = await outbox(g.id); assert.equal(sent.length, 1, 'once a day'); assert.match(sent[0].text, /^Hi Tatenda, your membership at Test gym ended on /);
   assert.equal((await g.call('POST', '/pay', { customer: m.id, item: plan, amount: 25 })).paidUntil, addTime(today(), { months: 1 }));
   const phone = tel(), moved = await g.call('PUT', `/customers/${m.id}`, { name: 'Tatenda', phone }); assert.equal(moved.id, phone.slice(1)); assert.equal(moved.paidUntil, addTime(today(), { months: 1 }));
@@ -94,8 +94,8 @@ test('gym: what members owe, reminders, receipts, cancelled payments, leaving, n
   const rudo = await add('Rudo Late', { paidUntil: D(-3) }), tino = await add('Tino Today', { paidUntil: D(0) }), fari = await add('Fari Fine', { paidUntil: D(25) }), newOne = await add('New One', { joined: D(-2) });
   assert.equal(newOne.paidUntil, D(-2)); assert.equal((await get(newOne)).owed, 2500); await g.call('POST', '/customers', { name: 'X', phone: tel(), joined: D(3) }, 400);
   let o = await g.call('GET', '/members/overview'); assert.deepEqual([o.members, o.over, o.owed, o.remind, o.ending.length], [4, 2, 5000, 3, 1]);
-  assert.deepEqual((await g.call('POST', '/reminders', {})).skipped.length, 1); await online(g.id);
-  assert.equal((await g.call('POST', '/reminders', { only: [rudo.id] })).sent, 1); assert.equal((await g.call('POST', '/reminders', {})).sent, 2); assert.equal((await g.call('POST', '/reminders', {})).sent, 0);
+  await g.call('POST', '/reminders', {}, 400); await online(g.id); await free(g.id);
+  assert.equal((await g.call('POST', `/customers/${rudo.id}/remind`)).at, null); assert.equal((await g.call('POST', '/reminders', {})).planned, 2); assert.equal((await g.call('POST', '/reminders', {})).planned, 0); assert.equal((await g.call('GET', '/reminders')).filter((r) => r.at).length, 2); await goOut(g.id);
   let out = await outbox(g.id); assert.equal(out.length, 3); assert.match(out.find((x) => x.chat === rudo.id).text, /ended on .* and \$25 is due/); assert.match(out.find((x) => x.chat === tino.id).text, /ends today. It is \$25/); assert.equal((await g.call('GET', '/reminders/sent')).length, 3);
   // They kept coming: the new month begins where the old one ended. The same reference is not taken twice.
   const p = await g.call('POST', '/pay', { customer: rudo.id, item: month, amount: 50, times: 2, carry: true, method: 'ecocash', ref: 'MP1' }); assert.equal(p.paidUntil, addTime(D(-3), { months: 2 })); await g.call('POST', '/pay', { customer: fari.id, item: month, amount: 25, method: 'ecocash', ref: 'MP1' }, 400); await g.call('POST', '/pay', { customer: fari.id, item: month, amount: 25, day: D(1) }, 400);
@@ -108,13 +108,13 @@ test('gym: what members owe, reminders, receipts, cancelled payments, leaving, n
   // Notices: the agent knows them, and they go to the right people once.
   const n = await g.call('POST', '/notices', { title: 'Closed Friday', body: 'We are closed on New Year.', to: 'all' }); await g.call('POST', '/notices', { title: 'Old', body: 'gone', to: 'all', until: D(-1) }); const late = await g.call('POST', '/notices', { title: 'Pay up', body: 'secret', to: 'over' });
   const shop = (await g.call('GET', '/me')).shop; assert.match(knows({ ...shop, items: [] }), /Closed Friday: We are closed/); assert.doesNotMatch(knows({ ...shop, items: [] }), /gone|secret/); assert.deepEqual(await g.call('GET', '/notices/reach'), { all: 4, ok: 2, over: 2 });
-  assert.equal((await g.call('POST', `/notices/${n.id}/send`)).sent, 4); await g.call('POST', `/notices/${n.id}/send`); assert.equal((await g.call('POST', `/notices/${late.id}/send`)).sent, 2); out = (await outbox(g.id)).filter((x) => x.slow && /Closed|Pay up/.test(x.text)); assert.equal(out.length, 6);
+  assert.equal((await g.call('POST', `/notices/${n.id}/send`)).planned, 4); await g.call('POST', `/notices/${n.id}/send`, undefined, 400); assert.equal((await g.call('POST', `/notices/${late.id}/send`)).planned, 2); await goOut(g.id); out = (await outbox(g.id)).filter((x) => x.slow && /Closed|Pay up/.test(x.text)); assert.equal(out.length, 6);
   const r = await g.call('GET', `/report/${today().slice(0, 7)}`); assert.deepEqual([r.taken, r.payments, r.reminders, r.stood.members, r.months.length, r.months[5].total, r.methods[0].name], [300, 1, 3, 4, 6, 300, 'Cash']); await g.call('GET', '/report/2099-01', undefined, 400);
   const login = tel(); await g.call('POST', '/team', { name: 'Desk', login, password: 'long enough', role: 'staff' }); const desk = person((await person()('POST', '/login', { login, password: 'long enough' })).session);
   await desk('GET', '/members/overview'); await desk('GET', `/report/${today().slice(0, 7)}`, undefined, 403); await desk('POST', '/notices', { title: 'a', body: 'b' }, 403); await desk('POST', `/payments/${p.id}/cancel`, { reason: 'x' }, 403);
   const l = await business(); await l.call('GET', '/reminders', undefined, 404); await l.call('GET', `/report/${today().slice(0, 7)}`, undefined, 404);
   // By itself, only where the owner switched it on.
-  const a = await add('Auto', { paidUntil: D(2) }); assert.equal((await morning({ fs })).some(([id]) => id === g.id), false); await g.call('PUT', '/shop', { remind: { auto: true, before: 3, again: 7 } }); assert.equal((await morning({ fs })).find(([id]) => id === g.id)[1], 1); assert.equal((await morning({ fs })).find(([id]) => id === g.id)[1], 0); assert.ok((await get(a)).reminded); await g.call('PUT', '/shop', { remind: { auto: true, before: 99, again: 7 } }, 400);
+  const a = await add('Auto', { paidUntil: D(2) }); assert.equal((await morning({ fs })).some(([id]) => id === g.id), false); await g.call('PUT', '/shop', { remind: { auto: true, before: 3, again: 7 } }); assert.equal((await g.call('GET', '/reminders')).filter((r) => r.at).length, 1, 'planned at once'); assert.equal((await morning({ fs })).find(([id]) => id === g.id)[1], 0); await goOut(g.id); assert.ok((await get(a)).reminded); await g.call('PUT', '/shop', { remind: { auto: true, before: 99, again: 7 } }, 400);
 });
 
 test('gym: old debt of new and existing members, and the words of the reminders', async () => {
@@ -126,9 +126,14 @@ test('gym: old debt of new and existing members, and the words of the reminders'
   const o = await g.call('GET', '/members/overview'); assert.deepEqual([o.members, o.over, o.owed], [3, 2, 7550]); assert.equal((await g.call('GET', '/customers?filter=over')).length, 2); assert.deepEqual(await g.call('GET', '/notices/reach'), { all: 3, ok: 1, over: 2 });
   await g.call('PUT', '/shop', { texts: { late: 'Hello {name}, pay {owde}' } }, 400); await g.call('PUT', '/shop', { texts: { late: 'Hello {name}, {owed} please.' } });
   assert.deepEqual((await g.call('GET', '/reminders')).map((r) => r.text).sort(), ['Hello Lena, $35.50 please.', 'Hi Ona, you still have an old balance of $40 at Test gym. If you have already paid, please tell us so we can put it right.']);
-  assert.equal((await g.call('POST', '/reminders', {})).sent, 2); assert.equal((await g.call('GET', '/reminders')).length, 0); await put(ok, { paidUntil: D(2) }); assert.match((await g.call('GET', '/reminders'))[0].text, /to carry on. You also have an old balance of \$40\./);
+  await free(g.id); assert.equal((await g.call('POST', '/reminders', {})).planned, 2); await goOut(g.id); assert.equal((await g.call('GET', '/reminders')).length, 0); await put(ok, { paidUntil: D(2) }); assert.match((await g.call('GET', '/reminders'))[0].text, /to carry on. You also have an old balance of \$40\./);
   // Part of the debt is paid; the plan stays as it was. Cancelled, the debt is back.
   const until = (await get(ok)).paidUntil; await g.call('POST', '/pay', { customer: ok.id, item: 'debt', amount: 50 }, 400); const p = await g.call('POST', '/pay', { customer: ok.id, item: 'debt', amount: 15 }); assert.deepEqual([(await get(ok)).debt, (await get(ok)).paidUntil], [2500, until]);
   await g.call('POST', '/pay', { customer: ok.id, item: month, amount: 25 }); assert.equal((await get(ok)).debt, 2500); await g.call('POST', `/payments/${p.id}/cancel`, { reason: 'wrong' }); assert.equal((await get(ok)).debt, 4000);
   await g.call('POST', '/pay', { customer: was.id, item: 'debt', amount: 5 }, 400); await g.call('POST', `/customers/${late.id}/left`, { left: true }); assert.equal((await get(late)).owed, 1050); assert.equal((await g.call('GET', '/members/overview')).owed, 4000);
 });
+
+/** Room all day long, whatever the hour the tests run at. */
+async function free(id) { await fs.collection('agentShops').doc(id).update({ 'remind.from': '00:00', 'remind.to': '23:59', 'remind.limit': 20 }); }
+/** As if the time of everything that waits had come, today. */
+async function goOut(id) { for (const d of (await fs.collection('agentSends').where('shop', '==', id).get()).docs) await d.ref.update({ at: Date.now() - 1000, day: today() }); await sendDue({ fs }); }

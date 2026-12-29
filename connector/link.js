@@ -60,17 +60,17 @@ export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, e
         const one = next(); if (!one) { await sleep(Math.min(400, Math.max(10, slowAt - Date.now()))); continue; }
         const [id, m] = one; queue.delete(id); if (m.slow) slowAt = Date.now() + slowPace[0] + Math.random() * (slowPace[1] - slowPace[0]);
         try {
-          if (Date.now() - m.at > 12 * 3600e3) { await sentResult(fs, shop, id, m.chat, 'failed', 'WhatsApp was away too long'); continue; }
+          if (Date.now() - m.at > 12 * 3600e3) { await sentResult(fs, shop, id, m.chat, 'failed', 'WhatsApp was away too long', m.plan); continue; }
           // Looks like a person typing, and never a burst: WhatsApp blocks numbers that send too fast.
           await sock.sendPresenceUpdate('composing', m.to).catch(() => {});
           await sleep(queue.size > 10 ? pace[0] / 2 : pace[0] + Math.random() * (pace[1] - pace[0]));
           mine.add(m.waId); if (mine.size > 3000) mine.delete(mine.values().next().value);
           await sock.sendMessage(m.to, { text: m.text }, { messageId: m.waId });
-          for (let i = 0; ; i++) { try { await sentResult(fs, shop, id, m.chat, 'sent'); break; } catch (e) { if (i > 3) throw e; await sleep(500 * (i + 1)); } }
+          for (let i = 0; ; i++) { try { await sentResult(fs, shop, id, m.chat, 'sent', '', m.plan); break; } catch (e) { if (i > 3) throw e; await sleep(500 * (i + 1)); } }
         } catch (e) {
           console.error(linkId, 'sending', e.message);
           m.tries += 1;
-          if (m.tries >= 4) await sentResult(fs, shop, id, m.chat, 'failed', 'WhatsApp did not take it').catch(() => {});
+          if (m.tries >= 4) await sentResult(fs, shop, id, m.chat, 'failed', 'WhatsApp did not take it', m.plan).catch(() => {});
           else { queue.set(id, m); await sleep(1500 * m.tries); }
         }
       }

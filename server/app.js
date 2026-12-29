@@ -4,6 +4,7 @@ import { TYPES } from './types.js';
 import { CONFIG } from './config.js';
 import { createAuth } from './auth.js';
 import { createBook } from './book.js';
+import { hoursOf } from './plan.js';
 import { shopRef, chatRef, waitingRef, receive, personWrote, numbers, sendFrom, dropWaiting, alertFrom, out } from './queue.js';
 import { answer, used } from './answer.js';
 import { extract, page } from './extract.js';
@@ -83,11 +84,15 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
     }
     if (b.pauseHours !== undefined) set.pauseHours = Math.min(168, Math.max(1, Number(b.pauseHours) || CONFIG.PAUSE_HOURS));
     if (b.on !== undefined) set.on = Boolean(b.on);
-    if (b.remind) { const days = (v, least, most, d) => (Number.isInteger(Number(v)) && v !== '' && Number(v) >= least && Number(v) <= most ? Number(v) : fail(400, `Enter ${d} from ${least} to ${most}.`)); set.remind = { auto: Boolean(b.remind.auto), before: days(b.remind.before, 0, 30, 'the days before'), again: days(b.remind.again, 2, 60, 'the days between') }; }
+    if (b.remind) { const days = (v, least, most, d) => (Number.isInteger(Number(v)) && v !== '' && Number(v) >= least && Number(v) <= most ? Number(v) : fail(400, `Enter ${d} from ${least} to ${most}.`)); const at = (v, d) => (v === undefined ? d : /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fail(400, 'Enter the times like 09:00.')), was = hoursOf(q.shop), from = at(b.remind.from, was.from), to = at(b.remind.to, was.to), min = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+      if (min(to) - min(from) < 60) fail(400, 'Leave at least one hour between the first and the last message.');
+      const on = b.remind.days === undefined ? was.days : [...new Set((Array.isArray(b.remind.days) ? b.remind.days : []).map(Number))].filter((d) => d >= 0 && d <= 6).sort(); if (!on.length) fail(400, 'Choose at least one day of the week.');
+      set.remind = { auto: Boolean(b.remind.auto), before: days(b.remind.before, 0, 30, 'the days before'), again: days(b.remind.again, 2, 60, 'the days between'), from, to, days: on, limit: days(b.remind.limit ?? was.limit, 1, CONFIG.DAILY_MOST, 'the most a day') }; }
     // A word in { } that does not exist would silently be left out of the message.
     if (b.texts) for (const k of Object.keys(q.book.type.remind ?? {})) for (const [all, w] of String(b.texts[k] ?? '').matchAll(/\{([^}]*)\}/g)) if (!REMIND_WORDS.includes(w)) fail(400, `There is no ${all}. Use ${REMIND_WORDS.map((x) => `{${x}}`).join(', ')}.`);
     if (b.texts) set.texts = Object.fromEntries([...q.book.type.jobs.stages.filter((s) => s.tell).map((s) => s.key), ...Object.keys(q.book.type.remind ?? {})].filter((k) => text(b.texts[k], 600)).map((k) => [k, text(b.texts[k], 600)]));
     await shopRef(fs, q.shopId).update(set);
+    if (set.remind && q.book.type.members) await createBook(fs, q.shopId, { ...q.shop, ...set }).members.rulesChanged(q.shop.remind);
     q.book.log(q.user.name, b.on !== undefined ? `Switched the agent ${b.on ? 'on' : 'off'}` : 'Changed the setup');
   });
   /** So the owner can see that the message arrives. */
@@ -180,14 +185,16 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   m('post', '/customers/:id/remind', ANY, (q, x) => x.remind(chatId(q), q.user.name));
   m('post', '/customers/:id/left', ANY, (q) => q.book.leave(chatId(q), Boolean(q.body.left), q.user.name));
   m('get', '/members/overview', ANY, (_q, x) => x.overview());
-  m('get', '/reminders', ANY, (_q, x) => x.toRemind());
+  m('get', '/reminders', ANY, (_q, x) => x.ready());
   m('get', '/reminders/sent', ANY, (_q, x) => x.sentReminders());
-  m('post', '/reminders', ANY, (q, x) => { slow(`reminders ${q.shopId}`, 60); return x.remindAll(q.user.name, Array.isArray(q.body.only) ? q.body.only.map(String) : undefined); });
+m('post', '/reminders', ANY, async (q, x) => { slow(`reminders ${q.shopId}`, 60); const r = await x.planReminders(); if (r.why) fail(400, `Not sent: ${r.why}.`); return r; });
+  m('get', '/sending', ANY, (_q, x) => x.progress());
+  m('post', '/sending/:id/stop', OWNER, async (q, x) => { const r = await x.stopRun(chatId(q)); q.book.log(q.user.name, `Stopped ${r.stopped} messages that were waiting`); return r; });
   m('get', '/notices/reach', OWNER, (_q, x) => x.reach());
   m('post', '/notices', OWNER, (q, x) => x.saveNotice(null, q.body, q.user.name));
   m('put', '/notices/:id', OWNER, (q, x) => x.saveNotice(chatId(q), q.body, q.user.name));
   m('delete', '/notices/:id', OWNER, (q, x) => x.dropNotice(chatId(q)));
-  m('post', '/notices/:id/send', OWNER, async (q, x) => { slow(`notice ${q.shopId}`, 5); const r = await x.sendNotice(chatId(q)); q.book.log(q.user.name, `Sent a notice to ${r.sent}`); return r; });
+  m('post', '/notices/:id/send', OWNER, async (q, x) => { slow(`notice ${q.shopId}`, 5); const r = await x.sendNotice(chatId(q)); q.book.log(q.user.name, `Sent a notice to ${r.planned}`); return r; });
   m('get', '/report/:id', OWNER, (q, x) => x.report(q.params.id));
   m('get', '/payments/:id', ANY, (q, x) => x.receipt(chatId(q)));
   m('post', '/payments/:id/send', ANY, (q, x) => x.sendReceipt(chatId(q)));

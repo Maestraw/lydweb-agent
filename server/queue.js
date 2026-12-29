@@ -72,15 +72,15 @@ export async function personWrote(fs, shop, chatId, { id = newId(), text, by = '
 }
 
 /** Puts a message in the queue of the program that holds the WhatsApp link. */
-export function out(fs, t, shop, { id, chat, to, text, link, slow = false }) {
-  t.set(shopRef(fs, shop).collection('outbox').doc(id), { chat, to, link: link ?? shop, text: clip(text), ...(slow && { slow }), at: Date.now(), state: 'waiting', tries: 0, waId: waId(`${shop}~${id}`) });
+export function out(fs, t, shop, { id, chat, to, text, link, slow = false, plan }) {
+  t.set(shopRef(fs, shop).collection('outbox').doc(id), { chat, to, link: link ?? shop, text: clip(text), ...(slow && { slow }), ...(plan && { plan }), at: Date.now(), state: 'waiting', tries: 0, waId: waId(`${shop}~${id}`) });
 }
 
-/** slow: one of many at once, such as a notice to all members; those go out one by one with pauses, after everything else. */
-/** A message from the business itself, such as "your clothes are ready". Answers why it was not sent, or null. */
-export async function notify(fs, shop, { phone, text, id = newId(), name, slow = false }) {
+/** A message from the business itself, such as "your clothes are ready". Answers why it was not sent, or null.
+ * slow: one of many, so answers to customers go first. link, plan: which number it was given to, and what counts it (plan.js). */
+export async function notify(fs, shop, { phone, text, id = newId(), name, slow = false, link, plan }) {
   if (!phone) return 'there is no phone number';
-  const chatId = digits(phone), chat = chatRef(fs, shop, chatId), msg = chat.collection('messages').doc(id), now = Date.now(), from = await sendFrom(fs, shop, (await chat.get()).data()?.link);
+  const chatId = digits(phone), chat = chatRef(fs, shop, chatId), msg = chat.collection('messages').doc(id), now = Date.now(), from = link ? { link } : await sendFrom(fs, shop, (await chat.get()).data()?.link);
   return fs.runTransaction(async (t) => {
     const [c, had] = await t.getAll(chat, msg);
     if (had.exists) return null;
@@ -88,14 +88,16 @@ export async function notify(fs, shop, { phone, text, id = newId(), name, slow =
     if (from.why) return from.why;
     t.create(msg, { who: 'shop', text: clip(text), kind: 'text', at: now, state: 'waiting' });
     t.set(chat, { last: now, preview: clip(text).slice(0, 140), lastWho: 'shop', phone, jid: c.data()?.jid ?? `${chatId}@s.whatsapp.net`, link: from.link, ...(name && !c.data()?.name && { name }), ...(!c.exists && { seq: 0, handled: 0, unread: 0, created: now }) }, { merge: true });
-    out(fs, t, shop, { id, chat: chatId, to: c.data()?.jid ?? `${chatId}@s.whatsapp.net`, text, link: from.link, slow });
+    out(fs, t, shop, { id, chat: chatId, to: c.data()?.jid ?? `${chatId}@s.whatsapp.net`, text, link: from.link, slow, plan });
     return null;
   });
 }
 
 /** The program that sent a message says how it went. */
-export async function sentResult(fs, shop, id, chat, state, error = '') {
-  const b = fs.batch();
+export async function sentResult(fs, shop, id, chat, state, error = '', plan = null) {
+  const b = fs.batch(), how = state === 'sent' ? 'sent' : 'failed';
+  if (plan) b.set(shopRef(fs, shop).collection('days').doc(plan.day), { day: plan.day, [how]: { [plan.key]: fs.add(1) } }, { merge: true });
+  if (plan?.run) b.set(shopRef(fs, shop).collection('runs').doc(plan.run), { [how]: fs.add(1), ...(error && { problems: fs.union({ name: plan.name, why: error }) }) }, { merge: true });
   if (state === 'sent') b.delete(shopRef(fs, shop).collection('outbox').doc(id));
   else b.update(shopRef(fs, shop).collection('outbox').doc(id), { state, error });
   if (chat) b.set(chatRef(fs, shop, chat).collection('messages').doc(id), { state, ...(error && { error }) }, { merge: true });
@@ -114,5 +116,5 @@ export function alert(fs, t, shopId, shop, { id, chat, needs, link }) {
 /** Nothing more can go out from a number that was unlinked. */
 export async function dropWaiting(fs, shop, link) {
   const all = await shopRef(fs, shop).collection('outbox').where('state', '==', 'waiting').where('link', '==', link).get();
-  for (const d of all.docs) await sentResult(fs, shop, d.id, d.data().chat, 'failed', 'the WhatsApp number was unlinked');
+  for (const d of all.docs) await sentResult(fs, shop, d.id, d.data().chat, 'failed', 'the WhatsApp number was unlinked', d.data().plan);
 }
