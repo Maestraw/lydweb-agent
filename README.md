@@ -1,0 +1,83 @@
+# Lydweb Agent
+
+An assistant that answers a business's WhatsApp, and a portal to run the business from. The owner picks the kind of
+business (laundry or gym for now), says what customers should know, scans a QR code, and the agent starts answering.
+
+| Kind | What the portal keeps | What the agent does by itself |
+|---|---|---|
+| Laundry | Orders and their steps, prices, customers | Says how far an order is, works out prices, writes down collections |
+| Gym | Members and plans, payments, bookings, reminders | Says when a plan ends, gives prices and classes, writes down bookings and "I have paid" |
+
+To add a kind of business, add it to `server/types.js` (and an icon in `web/src/pages/Setup.jsx`). The setup, the
+portal and the agent follow.
+
+## Try it on this computer
+
+```
+npm --prefix server install && npm --prefix web install && npm --prefix connector install --ignore-scripts
+npm start            # the portal: http://localhost:4370   what Firebase holds: http://localhost:4035
+npm run whatsapp     # in a second window: links to the real WhatsApp
+npm test             # stop npm start first
+```
+
+`npm start` uses Firebase's emulators and a made-up `demo-` project: nothing touches the real one. The WhatsApp link is
+real, so link a number that is meant for trying out. It needs two files that are never committed:
+
+- `server/.secret.local`: `GEMINI_API_KEY=...`
+- `connector/.env`: `GOOGLE_CLOUD_PROJECT=demo-lydweb-agent`, `FIRESTORE_EMULATOR_HOST=127.0.0.1:8115` and
+  `SESSION_KEY=` (from `openssl rand -hex 32`)
+
+The emulators start one answer at a time, and do not run the sweep. In Google Cloud both work as below.
+
+## How it fits together
+
+```
+customer's WhatsApp ⇄ connector ⇄ Firestore ⇄ Cloud Functions ⇄ Gemini
+                                      ⇅
+                          portal (web and Android) through the function `agent`
+```
+
+| Part | Runs on | Does |
+|---|---|---|
+| `web/` | Firebase Hosting, and the same screens as an Android app | The portal |
+| `server/` `agent` | Cloud Functions | The portal's address: checks who asks and what they may do |
+| `server/` `agentAnswer` | Cloud Functions, woken by each message | Answers a chat |
+| `server/` `agentSweep` | Cloud Functions, every minute | Picks up chats that were left behind |
+| `connector/` | One small computer that is always on | Holds the WhatsApp links. A function cannot: it stops between messages |
+
+**Many messages at once.** Every message is saved before anybody thinks about it (`server/queue.js`). One server at a time
+works on a chat, and different chats never wait for each other: 80 chats a server, up to 25 servers. An answer and the note
+that it was answered are saved together, so nothing is answered twice, and what a crashed server left is found by the sweep.
+Several connectors share the links; when one stops, the others take over. Each holds up to 150 (`MOST_LINKS`), a number not
+yet tested with that many real WhatsApps. Limits are in `server/config.js`.
+
+**What the agent may say.** Only what the owner wrote and what its tools answer (`server/tools.js`). The tools only look up the
+person who is writing. An amount that is written nowhere is never sent: the team is asked instead. It keeps quiet in private
+chats, after somebody of the business wrote, and when it is switched off. Asked if it is a robot, it says so.
+
+**Privacy.** Only the functions and the connector can read Firestore. The WhatsApp links are stored encrypted, with a key that is
+not in Firestore (`SESSION_KEY`; losing it means every business scans again). What customers write goes to Google's Gemini.
+
+## Android
+
+```
+npm --prefix web run android:debug      # talks to npm start: adb reverse tcp:5031 tcp:5031
+npm --prefix web run android:release    # talks to the live server; needs a signing key first
+```
+
+It needs `JAVA_HOME` (Java 21, Android Studio's `jbr` works) and `ANDROID_HOME`.
+
+## Putting it live (not done yet)
+
+1. `firebase functions:secrets:set GEMINI_API_KEY`, and `WEB_API_KEY` in `server/.env.<project>`.
+2. Make the hosting site `lydweb-agent`, then `firebase deploy --only functions:agent,hosting`. Never deploy the Firestore
+   rules from here without looking at the other Lydweb products: they share one set.
+3. Run the connector on a small always-on machine (`connector/Dockerfile`, built from this folder), with its own service
+   account that may only use Firestore, and `SESSION_KEY` as a secret.
+
+## Good to know
+
+- Linking uses WhatsApp Web through [Baileys](https://github.com/WhiskeySockets/Baileys), not WhatsApp's official service.
+  WhatsApp can block a number that uses it. The agent only answers, and at a normal pace, but the risk is there.
+- Not in it yet: pictures and voice notes (the agent asks people to type), sending gym reminders by itself, paying online,
+  more than one WhatsApp number for a business, taking payment for Lydweb Agent itself, closing an account.

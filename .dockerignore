@@ -1,0 +1,5 @@
+**
+!server/*.js
+!server/package*.json
+!connector/*.js
+!connector/package*.json

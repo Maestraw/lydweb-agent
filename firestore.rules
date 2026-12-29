@@ -1,0 +1,10 @@
+rules_version = '2';
+// Phones and browsers never touch the database directly: only Cloud Functions do.
+// The project is shared with the other Lydweb products, and so are these rules: keep them the same everywhere.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
