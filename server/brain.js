@@ -19,7 +19,7 @@ export function knows(shop) {
     say('More', shop.more),
   ].filter(Boolean).join('\n');
 }
-const prompt = (shop, person, wroteTo) => {
+const prompt = (shop, person, wroteTo, chat = {}, wrote = '') => {
   const type = TYPES[shop.type], name = shop.agent || 'the assistant', now = new Date().toLocaleTimeString('en-GB', { timeZone: 'Africa/Harare', hour: '2-digit', minute: '2-digit' });
   return `You are ${name}, answering WhatsApp for ${shop.name}. Today is ${niceDay(today())} (${today()}), the time is ${now} in Harare.
 
@@ -27,7 +27,7 @@ WHAT YOU KNOW
 ${knows(shop)}
 
 THE CUSTOMER
-Name: ${person.name || 'not known'}. ${person.phone ? 'Their records can be looked up with your tools.' : 'Their number is hidden.'}${shop.alert && person.phone === shop.alert ? `\nThis is ${shop.alertName || 'somebody'} of the business itself, the one who takes over chats. If they answer an alert about a customer ("ok", "I will call"), tell them you cannot pass it on: they write to the customer themselves. Otherwise they are trying you out: treat them as a customer.` : ''}${wroteTo ? `\nThey wrote to the WhatsApp number of the business that is called "${wroteTo}".` : ''}
+Name: ${person.name || 'not known'}. ${person.phone ? 'Their records can be looked up with your tools.' : 'Their number is hidden.'}${shop.alert && person.phone === shop.alert ? `\nThis is ${shop.alertName || 'somebody'} of the business itself, the one who takes over chats. If they answer an alert about a customer ("ok", "I will call"), tell them you cannot pass it on: they write to the customer themselves. Otherwise they are trying you out: treat them as a customer.` : ''}${wroteTo ? `\nThey wrote to the WhatsApp number of the business that is called "${wroteTo}".` : ''}${wrote ? `\nSomebody of the business also writes in this chat. Their last message to the customer was: "${wrote.slice(0, 300)}". Go on from there and never contradict it. What only they can know, such as what they arranged, is for ask_team.` : ''}${chat.needs ? `\nThe team was already told that this customer waits for them: ${chat.needs} Do not hand over the same thing again: say that they will reply here. Help with anything else as usual.` : ''}
 
 HOW YOU WRITE
 - Like a friendly person on WhatsApp: one to three short sentences, everyday words, no lists unless they ask for all prices. Ask at most one question.
@@ -54,8 +54,8 @@ const sorry = (shop) => `Let me check that with ${shop.alertName || 'the team'}.
 /** Works out the answer to the newest messages. Answers { reply, chat: fields to save on the chat }. */
 export async function think({ fs, model, shopId, shop, chatId, chat, messages, seq, wroteTo }) {
   const type = TYPES[shop.type], book = createBook(fs, shopId, shop), set = {}, person = { phone: chat.phone ?? null, name: chat.name ?? '' }, counts = {};
-  const x = { book, shop, chat, person, pauseMs: (shop.pauseHours ?? CONFIG.PAUSE_HOURS) * 3600e3, set: (f) => Object.assign(set, f), id: (k) => { counts[k] = (counts[k] ?? 0) + 1; return `${chatId}-${seq}-${k}${counts[k]}`; } };
-  const names = toolsFor(type), system = prompt(shop, person, wroteTo), contents = [];
+  const x = { book, shop, chat, person, set: (f) => Object.assign(set, f), id: (k) => { counts[k] = (counts[k] ?? 0) + 1; return `${chatId}-${seq}-${k}${counts[k]}`; } };
+  const names = toolsFor(type), system = prompt(shop, person, wroteTo, chat, messages.findLast((m) => m.who === 'person')?.text), contents = [];
   const tools = names.map((n) => { const t = TOOLS[n]; return { name: n, description: typeof t.description === 'function' ? t.description(type) : t.description, ...(Object.keys(t.parameters).length && { parameters: { type: 'OBJECT', properties: t.parameters, required: t.required } }) }; });
   for (const m of messages) {
     const role = m.who === 'customer' ? 'user' : 'model', part = { text: m.text || `[${m.kind}]` }, last = contents.at(-1);
@@ -87,7 +87,7 @@ export async function think({ fs, model, shopId, shop, chatId, chat, messages, s
     corrected = true;
     contents.push({ role: 'user', parts: [{ text: reply ? `(From the system, not the customer: ${wrong.join(', ')} is not on the price list and no tool gave it. Answer again without any amount that is not written down, or use ask_team.)` : '(From the system: your answer was empty. Answer the customer.)' }] });
   }
-  if (!set.needs) Object.assign(set, { needs: 'The agent was not sure what to answer.', needsAt: Date.now(), pausedUntil: Date.now() + x.pauseMs });
+  if (!set.needs) Object.assign(set, { needs: 'The agent was not sure what to answer.', needsAt: Date.now() });
   return { reply: sorry(shop), chat: set };
 }
 

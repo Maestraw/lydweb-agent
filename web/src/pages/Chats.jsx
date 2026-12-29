@@ -37,9 +37,9 @@ function Chat({ id, onBack }) {
       <Box sx={{ p: 1.5, display: 'flex', alignItems: 'center', gap: 1, borderBottom: `1px solid ${C.line}`, flexWrap: 'wrap' }}>
         {onBack && <IconButton onClick={onBack} aria-label="Back"><BackIcon /></IconButton>}
         <Box sx={{ flex: 1, minWidth: 140 }}><Typography fontWeight={700}>{c.name || c.phone || 'Unknown'}</Typography>
-          <Typography variant="body2" color="text.secondary">{c.personal ? 'Private: the agent keeps out and nothing new is kept' : c.stopped ? 'Asked for no more messages' : c.paused ? 'You answer here' : c.busy ? 'The agent is writing…' : 'The agent answers'}{c.name && c.phone ? ` · ${c.phone}` : ''}{viaOf(numbers, c) && ` · on ${viaOf(numbers, c)}`}</Typography></Box>
+          <Typography variant="body2" color="text.secondary">{c.personal ? 'Private: the agent keeps out and nothing new is kept' : c.stopped ? 'Asked for no more messages' : c.paused ? 'The agent is off in this chat' : c.busy ? 'The agent is writing…' : 'The agent answers'}{c.name && c.phone ? ` · ${c.phone}` : ''}{viaOf(numbers, c) && ` · on ${viaOf(numbers, c)}`}</Typography></Box>
         {!c.personal && !c.paused && <Button size="small" disabled={busy} onClick={() => act(() => api(`/chats/${id}/hand`, { to: 'private' }))}>It is private</Button>}
-        <Button size="small" variant="outlined" disabled={busy} onClick={() => act(() => api(`/chats/${id}/hand`, { to: mine ? 'agent' : 'me' }))}>{mine ? 'Give back to the agent' : 'I will answer'}</Button>
+        <Button size="small" variant="outlined" disabled={busy} onClick={() => act(() => api(`/chats/${id}/hand`, { to: mine ? 'agent' : 'me' }))}>{mine ? 'Switch the agent on' : 'Switch the agent off'}</Button>
       </Box>
       {c.needs && <Alert severity="warning" sx={{ borderRadius: 0 }}>{c.needs}</Alert>}
       <Box ref={end} sx={{ flex: 1, overflowY: 'auto', p: 2, display: 'flex', flexDirection: 'column', gap: 1, bgcolor: C.bg }}>{c.messages.map((m) => <Bubble key={m.id} m={m} />)}</Box>
@@ -67,7 +67,7 @@ export default function Chats({ arg }) {
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}><Typography fontWeight={c.unread ? 700 : 500} sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name || c.phone || 'Unknown'}</Typography><Typography variant="body2" color="text.secondary" sx={{ flex: 'none' }}>{ago(c.last)}</Typography></Box>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center' }}><Typography variant="body2" color="text.secondary" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.preview}</Typography><Badge badgeContent={c.unread} color="success" sx={{ mr: 1 }} /></Box>
                 {viaOf(numbers, c) && <Typography fontSize={13} color="text.secondary">{viaOf(numbers, c)}</Typography>}
-                {c.needs ? <Tone tone="warn" sx={{ fontSize: 13 }}>Needs you</Tone> : c.paused ? <Tone tone="info" sx={{ fontSize: 13 }}>You answer</Tone> : c.personal ? <Tone sx={{ fontSize: 13 }}>Private</Tone> : null}
+                {c.needs ? <Tone tone="warn" sx={{ fontSize: 13 }}>Needs you</Tone> : c.paused ? <Tone tone="info" sx={{ fontSize: 13 }}>Agent off</Tone> : c.personal ? <Tone sx={{ fontSize: 13 }}>Private</Tone> : null}
               </ListItemButton></Box>))}</Paper>
           </Box>
           {!small && (arg ? <Chat key={arg} id={arg} /> : <Paper sx={{ display: 'grid', placeItems: 'center', minHeight: 300 }}><Empty>Choose a chat</Empty></Paper>)}

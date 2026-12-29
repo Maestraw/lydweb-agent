@@ -9,7 +9,7 @@ export const CONFIG = {
   HISTORY: num('HISTORY', 16), // messages the agent reads back
   CHAT_PER_HOUR: num('CHAT_PER_HOUR', 25), // two bots talking to each other stop here
   FREE_REPLIES: num('FREE_REPLIES', 500), // agent replies a month for a new business
-  PAUSE_HOURS: num('PAUSE_HOURS', 4), // the agent keeps quiet this long after a person wrote in a chat
+  TELL_AGAIN: num('TELL_AGAIN', 30), // minutes before the one who takes over is told again about the same customer
   STALE_HOURS: num('STALE_HOURS', 12), // older messages, found when WhatsApp was away, are shown but not answered
   NUMBERS: num('NUMBERS', 30), // most WhatsApp numbers for one business
   LATE_REMINDERS: num('LATE_REMINDERS', 4), // then the agent stops reminding somebody who does not pay
@@ -22,6 +22,5 @@ export const CONFIG = {
   DUE_DAYS: num('DUE_DAYS', 7), // days to pay an invoice
   INVOICE_FROM: num('INVOICE_FROM', 8), // invoices go out by themselves between these hours
   INVOICE_TO: num('INVOICE_TO', 18),
-  INVOICE_QUIET_DAYS: num('INVOICE_QUIET_DAYS', 30), // the agent leaves the chat with somebody who got an invoice to a person
   MAX_TEXT: num('MAX_TEXT', 4000),
 };

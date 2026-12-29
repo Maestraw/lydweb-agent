@@ -87,7 +87,7 @@ function Handover() {
   const { shop, reload } = useApp(), toast = useToast(), [busy, setBusy] = useState(false);
   const test = async () => { setBusy(true); try { await api('/handover/test', {}); toast(`A test message is on its way to ${shop.alertName || shop.alert}`); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); } };
   return <Paper sx={{ p: { xs: 2, sm: 3 } }}><Stack spacing={2}>
-    <Box><Typography fontWeight={600}>Who takes over when a customer wants a person?</Typography><Typography variant="body2" color="text.secondary">Also for complaints, refunds and anything the agent does not know. It then keeps quiet in that chat for {shop.pauseHours} hours.</Typography></Box>
+    <Box><Typography fontWeight={600}>Who takes over when a customer wants a person?</Typography><Typography variant="body2" color="text.secondary">Also for complaints, refunds and anything the agent does not know. The agent stays on in that chat until you switch it off there.</Typography></Box>
     {!shop.alert && <Alert severity="warning">Nobody yet. Customers who ask for a person only show under "Needs you" on Home.</Alert>}
     <Form initial={{ alert: shop.alert ?? '', alertName: shop.alertName ?? '', alertShare: !!shop.alertShare }} save={(f) => api('/shop', f, 'PUT')} onDone={reload} extra={shop.alert ? <Button disabled={busy} onClick={test}>Send a test message</Button> : undefined}>{(f, set) => <Takeover f={f} set={set} />}</Form>
   </Stack></Paper>;

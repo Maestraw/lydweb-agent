@@ -54,8 +54,9 @@ they write to, answered from the number of their last message. Several connector
 yet tested with that many real WhatsApps. Limits are in `server/config.js`.
 
 **What the agent may say.** Only what the owner wrote and what its tools answer (`server/tools.js`). The tools only look up the
-person who is writing. An amount that is written nowhere is never sent: the team is asked instead. It keeps quiet in private
-chats, after somebody of the business wrote, and when it is switched off. Asked if it is a robot, it says so.
+person who is writing. An amount that is written nowhere is never sent: the team is asked instead. It keeps quiet only in private
+chats and where it is switched off: for the whole business, or in one chat. When somebody of the business writes in a chat it stays on, does not answer what
+they answered, and goes on from what they wrote. Asked if it is a robot, it says so.
 
 **Handing over.** Under Agent, Handover, the owner sets who takes over (`alert`, `alertName`). When a customer wants a person, that one gets
 a WhatsApp message from another number than their own, and the customer hears the name; the number only when `alertShare` is on.

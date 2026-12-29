@@ -33,8 +33,7 @@ export function createOffice({ fs }) {
   async function deliver(set, { id, phone: to, ...m }) {
     const from = await sender(set); if (from.why) return from;
     const why = await notify(fs, from.shop, { ...m, phone: to, id, link: from.link }); if (why) return { why, never: /asked not/.test(why) };
-    // What they answer is about money, so it is for a person: the agent keeps out of this chat for a while.
-    const msg = { shop: from.shop, chat: digits(to), id }, chat = chatRef(fs, from.shop, msg.chat); await chat.set({ pausedUntil: Math.max((await chat.get()).data()?.pausedUntil ?? 0, Date.now() + CONFIG.INVOICE_QUIET_DAYS * DAY) }, { merge: true });
+    const msg = { shop: from.shop, chat: digits(to), id };
     return { msg };
   }
   /** The invoice as a PDF: what is on it, what was paid, and what is left. */

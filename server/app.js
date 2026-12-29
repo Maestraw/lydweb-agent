@@ -99,7 +99,7 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   /** A new business with its owner. Only the admin makes one: there is no signing up. */
   async function makeShop(b) {
     const type = typeOf(b.type), id = newId();
-    const shop = { type, ...row(b, type), items: items(b.items, type), agent: text(b.agent, 40) || 'the assistant', on: false, alert: phone(b.alert), alertName: text(b.alertName, 40), alertShare: Boolean(b.alertShare), pauseHours: CONFIG.PAUSE_HOURS, limit: CONFIG.FREE_REPLIES, created: Date.now() };
+    const shop = { type, ...row(b, type), items: items(b.items, type), agent: text(b.agent, 40) || 'the assistant', on: false, alert: phone(b.alert), alertName: text(b.alertName, 40), alertShare: Boolean(b.alertShare), limit: CONFIG.FREE_REPLIES, created: Date.now() };
     const user = await people.add({ login: b.login, password: b.password, name: b.person, shop: id, role: 'owner' });
     try { await shopRef(fs, id).create(shop); } catch (e) { await people.remove(user); throw e; }
     return id;
@@ -122,7 +122,6 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
       if (set.alertName && !set.alert) fail(400, `Enter the WhatsApp number of ${set.alertName}.`);
       const own = await numbers(fs, q.shopId); if (set.alert && own.length && own.every((l) => l.phone === set.alert)) fail(400, 'That is the WhatsApp number of the business itself. Use another phone, or nobody hears it ring.');
     }
-    if (b.pauseHours !== undefined) set.pauseHours = Math.min(168, Math.max(1, Number(b.pauseHours) || CONFIG.PAUSE_HOURS));
     if (b.on !== undefined) set.on = Boolean(b.on);
     if (b.remind) { const days = (v, least, most, d) => (Number.isInteger(Number(v)) && v !== '' && Number(v) >= least && Number(v) <= most ? Number(v) : fail(400, `Enter ${d} from ${least} to ${most}.`)); const at = (v, d) => (v === undefined ? d : /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fail(400, 'Enter the times like 09:00.')), was = hoursOf(q.shop), from = at(b.remind.from, was.from), to = at(b.remind.to, was.to), min = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
       if (min(to) - min(from) < 60) fail(400, 'Leave at least one hour between the first and the last message.');
@@ -173,7 +172,7 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
     const words = text(q.body.text, 4000) || fail(400, 'Write a message first.'), c = await chatRef(fs, q.shopId, chatId(q)).get();
     if (!c.exists) fail(404, 'Not found');
     const from = await sendFrom(fs, q.shopId, c.data().link); if (from.why) fail(400, from.why === 'WhatsApp is not linked' ? 'WhatsApp is not linked, so nothing can be sent. Link it under Agent.' : 'That WhatsApp number is connecting again. Try once more in a minute.');
-    await personWrote(fs, q.shopId, c.id, { id: /^[\w-]{8,60}$/.test(q.body.key ?? '') ? q.body.key : undefined, text: words, by: q.user.name, hours: q.shop.pauseHours, link: from.link });
+    await personWrote(fs, q.shopId, c.id, { id: /^[\w-]{8,60}$/.test(q.body.key ?? '') ? q.body.key : undefined, text: words, by: q.user.name, link: from.link });
   });
   route('post', '/chats/:id/hand', ANY, async (q) => {
     const ref = chatRef(fs, q.shopId, chatId(q)), to = q.body.to;

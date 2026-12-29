@@ -7,8 +7,7 @@ import { useApp } from '../ctx.js';
 
 function Messages() {
   const { shop, type, reload } = useApp(), all = type.jobs.stages.filter((s) => s.tell).map((s) => [s.key, `When it is ${s.label.toLowerCase()}`, s.tell]);
-  return <Paper sx={{ p: { xs: 2, sm: 3 } }}><Form initial={{ pauseHours: String(shop.pauseHours), texts: { ...shop.texts, ...Object.fromEntries(all.map(([k, , t]) => [k, shop.texts?.[k] ?? t])) } }} save={(f) => api('/shop', f, 'PUT')} onDone={reload}>{(f, set) => <>
-    <TextField label="Hours the agent keeps quiet after you wrote in a chat" value={f.pauseHours} onChange={set('pauseHours')} />
+  return <Paper sx={{ p: { xs: 2, sm: 3 } }}><Form initial={{ texts: { ...shop.texts, ...Object.fromEntries(all.map(([k, , t]) => [k, shop.texts?.[k] ?? t])) } }} save={(f) => api('/shop', f, 'PUT')} onDone={reload}>{(f, set) => <>
     <Typography fontWeight={600}>Messages to customers</Typography><Typography variant="body2" color="text.secondary">The words in {'{ }'} are filled in for each customer.</Typography>
     {all.map(([k, label]) => <TextField key={k} label={label} value={f.texts[k]} onChange={(e) => set('texts')({ ...f.texts, [k]: e.target.value })} multiline />)}</>}</Form></Paper>;
 }

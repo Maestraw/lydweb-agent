@@ -56,15 +56,15 @@ export async function receive(fs, shop, m) {
 }
 
 /** Saves a message a person wrote, in the portal or on the phone itself, and keeps the agent quiet for a while. */
-export async function personWrote(fs, shop, chatId, { id = newId(), text, by = '', sent = false, jid, phone, link, known = false, hours = CONFIG.PAUSE_HOURS }) {
+export async function personWrote(fs, shop, chatId, { id = newId(), text, by = '', sent = false, jid, phone, link, known = false }) {
   const chat = chatRef(fs, shop, chatId), msg = chat.collection('messages').doc(id), now = Date.now();
   return fs.runTransaction(async (t) => {
     const [c, had] = await t.getAll(chat, msg);
     // What the owner writes on the phone to somebody who never wrote to the business stays out of the records.
     if (had.exists || (known && (!c.exists || c.data().personal))) return false;
     t.create(msg, { who: 'person', text: clip(text), kind: 'text', at: now, by, state: sent ? 'sent' : 'waiting' });
-    const pausedUntil = Math.max(c.data()?.pausedUntil ?? 0, now + hours * 3600e3);
-    t.set(chat, { last: now, preview: clip(text).slice(0, 140), lastWho: 'person', handled: c.data()?.seq ?? 0, seq: c.data()?.seq ?? 0, unread: 0, needs: null, pausedUntil, ...(jid && { jid }), ...(phone && { phone }), ...(link && { link }) }, { merge: true });
+    // What the customer wrote until now is answered by this. The agent stays on for what comes next, unless it was switched off here.
+    t.set(chat, { last: now, preview: clip(text).slice(0, 140), lastWho: 'person', handled: c.data()?.seq ?? 0, seq: c.data()?.seq ?? 0, unread: 0, needs: null, needsAt: 0, ...(jid && { jid }), ...(phone && { phone }), ...(link && { link }) }, { merge: true });
     t.delete(waitingRef(fs, shop, chatId));
     if (!sent && !c.data()?.test) out(fs, t, shop, { id, chat: chatId, to: c.data()?.jid ?? jid, text, link: link ?? c.data()?.link });
     return true;

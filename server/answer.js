@@ -69,10 +69,11 @@ async function work({ fs, model }, shopId, chatId) {
       else {
         const wroteTo = via && (await fs.collection('agentLinks').doc(via).get()).data()?.name;
         const r = await think({ fs, model, shopId, shop, wroteTo, chatId, chat: c, messages, seq });
-        const tell = r.chat.needs && shop.alert && !c.test ? (await alertFrom(fs, shopId, shop.alert, via)).link : null;
+        const told = c.needs && now - (c.needsAt ?? 0) < CONFIG.TELL_AGAIN * 60000; // once is enough while they are on their way
+        const tell = r.chat.needs && shop.alert && !c.test && !told ? (await alertFrom(fs, shopId, shop.alert, via)).link : null;
         state = await settle(seq, (t, cur) => {
-          // Somebody of the business wrote or took over while the agent was thinking: keep out of it.
-          if ((cur.pausedUntil ?? 0) > Date.now()) return {};
+          // Somebody of the business answered, or switched the agent off here, while it was thinking: keep out of it.
+          if ((cur.pausedUntil ?? 0) > Date.now() || (cur.handled ?? 0) >= seq) return {};
           const at = Date.now(), extra = { ...r.chat };
           if (r.reply) {
             const id = `a${seq}-${sha(`${shopId}${chatId}`).slice(0, 10)}`;
@@ -81,7 +82,7 @@ async function work({ fs, model }, shopId, chatId) {
               out(fs, t, shopId, { id, chat: chatId, to: c.jid, text: r.reply, link: via });
               t.set(shopRef(fs, shopId).collection('usage').doc(`${month()}-${Math.floor(Math.random() * SHARDS)}`), { n: fs.add(1) }, { merge: true });
             }
-            Object.assign(extra, { last: at, preview: r.reply.slice(0, 140), lastWho: 'agent', hour, hourN: inHour + 1, ...(!r.chat.needs && { unread: 0 }) });
+            Object.assign(extra, { last: at, preview: r.reply.slice(0, 140), lastWho: 'agent', hour, hourN: inHour + 1, ...(!r.chat.needs && !cur.needs && { unread: 0 }) });
           }
           if (tell) alert(fs, t, shopId, shop, { id: `n${seq}-${chatId}`, chat: { ...cur, ...r.chat, name: r.chat.name || cur.name }, needs: r.chat.needs, link: tell });
           return extra;
