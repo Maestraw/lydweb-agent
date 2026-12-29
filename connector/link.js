@@ -2,6 +2,7 @@
 import makeWASocket, { Browsers, jidNormalizedUser, normalizeMessageContent, getContentType } from 'baileys';
 import { receive, personWrote, sentResult, shopRef } from '../server/queue.js';
 import { session } from './sessions.js';
+import { drawPdf } from './pdf.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const KIND = { audioMessage: 'voice note', imageMessage: 'picture', videoMessage: 'video', documentMessage: 'file', documentWithCaptionMessage: 'file', stickerMessage: 'sticker', locationMessage: 'location', liveLocationMessage: 'location', contactMessage: 'contact', contactsArrayMessage: 'contact' };
@@ -65,7 +66,9 @@ export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, e
           await sock.sendPresenceUpdate('composing', m.to).catch(() => {});
           await sleep(queue.size > 10 ? pace[0] / 2 : pace[0] + Math.random() * (pace[1] - pace[0]));
           mine.add(m.waId); if (mine.size > 3000) mine.delete(mine.values().next().value);
-          await sock.sendMessage(m.to, { text: m.text }, { messageId: m.waId });
+          // Without its file the words still say everything, so they go out alone when it cannot be drawn.
+          const file = m.pdf && await drawPdf(m.pdf).catch((e) => console.error(linkId, 'drawing', e.message));
+          await sock.sendMessage(m.to, file ? { document: file, mimetype: 'application/pdf', fileName: m.pdf.file, caption: m.text } : { text: m.text }, { messageId: m.waId });
           for (let i = 0; ; i++) { try { await sentResult(fs, shop, id, m.chat, 'sent', '', m.plan); break; } catch (e) { if (i > 3) throw e; await sleep(500 * (i + 1)); } }
         } catch (e) {
           console.error(linkId, 'sending', e.message);

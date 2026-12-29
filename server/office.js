@@ -29,18 +29,37 @@ export function createOffice({ fs }) {
     return !l ? { why: `${set.sender} is not linked to WhatsApp` } : l.state !== 'on' ? { why: `${set.sender} is connecting to WhatsApp again` } : { link: l.id, shop: l.shop };
   }
   const wordsOf = (i, set) => fill(set.words || INVOICE, { name: i.contact.split(' ')[0], shop: i.name, no: i.no, lines: i.lines.map((l) => `${l.what}: ${usd(l.amount)}`).concat(i.paid ? [`Already paid: ${usd(i.paid)}`] : []).join('\n'), total: usd(i.total - i.paid), due: niceDay(i.due), pay: set.pay ? `How to pay: ${set.pay.replace(/\.$/, '')}.` : '' });
+  /** A message about money from Lydweb's own number. Answers { msg } or { why }. */
+  async function deliver(set, { id, phone: to, ...m }) {
+    const from = await sender(set); if (from.why) return from;
+    const why = await notify(fs, from.shop, { ...m, phone: to, id, link: from.link }); if (why) return { why, never: /asked not/.test(why) };
+    // What they answer is about money, so it is for a person: the agent keeps out of this chat for a while.
+    const msg = { shop: from.shop, chat: digits(to), id }, chat = chatRef(fs, from.shop, msg.chat); await chat.set({ pausedUntil: Math.max((await chat.get()).data()?.pausedUntil ?? 0, Date.now() + CONFIG.INVOICE_QUIET_DAYS * DAY) }, { merge: true });
+    return { msg };
+  }
+  /** The invoice as a PDF: what is on it, what was paid, and what is left. */
+  async function paper(i, set) {
+    const paid = (await list(payments.where('invoice', '==', i.id))).filter((p) => !p.cancelled).sort((a, b) => a.at - b.at), left = i.total - i.paid;
+    return { file: `Invoice ${i.no}.pdf`, title: `Invoice ${i.no}`, from: 'Lydweb', where: 'Lydweb Agent', to: [i.name, `${i.contact}, ${i.phone}`], stamp: left > 0 ? null : { text: 'PAID', ok: true }, facts: [{ a: 'Date', b: niceDay(i.day) }, ...(left > 0 ? [{ a: 'Pay by', b: niceDay(i.due) }] : [])], items: i.lines.map((l) => ({ a: l.what, b: usd(l.amount) })),
+      sums: [{ a: 'Total', b: usd(i.total), strong: true }, ...paid.map((p) => ({ a: `Paid ${niceDay(p.day).replace(/^\w+, /, '')}, ${METHODS[p.method]}${p.ref ? `, ref ${p.ref}` : ''}`, b: paidWords(p) })), ...(paid.length ? [{ a: 'Left to pay', b: usd(left), strong: true }] : [])], foot: [...(left > 0 && set.pay ? [`How to pay: ${set.pay}`] : []), 'Not a fiscal tax invoice'] };
+  }
+  /** After a payment: the invoice with the payment on it, or a receipt when there was no invoice. */
+  async function sendPaid(id, again = true) {
+    const p = await read(payments.doc(id)) ?? fail(404, 'Not found'), [a, i, set] = await Promise.all([read(accounts.doc(p.shop)), p.invoice ? read(invoices.doc(p.invoice)) : null, settings()]); if (p.cancelled) fail(400, 'That payment was cancelled.');
+    if (!a?.phone) return { why: 'there is no WhatsApp number to send it to' }; if (a.phone === set.sender) return { why: 'that is the number the invoices are sent from' };
+    const left = i ? i.total - i.paid : 0, what = i ? `invoice ${i.no}` : p.what, how = `${METHODS[p.method]}${p.ref ? `, ref ${p.ref}` : ''}`;
+    const pdf = i ? await paper(i, set) : { file: `Receipt ${p.receipt}.pdf`, title: `Receipt ${p.receipt}`, from: 'Lydweb', where: 'Lydweb Agent', to: [p.name, `${a.contact}, ${a.phone}`], stamp: { text: 'PAID', ok: true }, facts: [{ a: 'Paid on', b: niceDay(p.day) }, { a: 'Payment method', b: how }], items: [{ a: p.what, b: paidWords(p) }], sums: [{ a: 'Paid', b: paidWords(p), strong: true }], foot: ['Not a fiscal tax invoice'] };
+    const r = await deliver(set, { phone: a.phone, name: a.contact, id: again ? `paid-${id}-${Math.floor(Date.now() / 60000)}` : `paid-${id}`, pdf, text: `Hi ${a.contact.split(' ')[0]}, thank you. We received ${paidWords(p)} (${how}) on ${niceDay(p.day)} for ${what}.${i ? (left > 0 ? ` Left to pay: ${usd(left)}.` : ' It is paid in full.') : ''}` });
+    return { why: r.why ?? null };
+  }
   /** Sends an invoice. Pressed twice at the same moment, it still goes out once: the message has the number of the try as its name. */
   async function send(id, set) {
     const i = await read(invoices.doc(id)) ?? fail(404, 'Not found'); set ??= await settings();
     if (i.cancelled || !i.open) return { why: i.cancelled ? 'the invoice is cancelled' : 'the invoice is paid', never: true };
     if (!i.phone) return { why: 'there is no WhatsApp number to invoice', never: true };
     if (i.phone === set.sender) return { why: 'that is the number the invoices are sent from', never: true };
-    const from = await sender(set); if (from.why) return from;
-    const n = (i.sends ?? 0) + 1, msg = { shop: from.shop, chat: digits(i.phone), id: `inv-${sha8(id)}-${n}` };
-    const why = await notify(fs, from.shop, { phone: i.phone, name: i.contact, id: msg.id, text: wordsOf(i, set), slow: true, link: from.link });
-    if (why) return { why, never: /asked not/.test(why) };
-    // What they answer is about money, so it is for a person: the agent keeps out of this chat for a while.
-    const chat = chatRef(fs, from.shop, msg.chat); await chat.set({ pausedUntil: Math.max((await chat.get()).data()?.pausedUntil ?? 0, Date.now() + CONFIG.INVOICE_QUIET_DAYS * DAY) }, { merge: true });
+    const n = (i.sends ?? 0) + 1, { why, never, msg } = await deliver(set, { phone: i.phone, name: i.contact, id: `inv-${sha8(id)}-${n}`, text: wordsOf(i, set), slow: true, pdf: await paper(i, set) });
+    if (why) return { why, never };
     await invoices.doc(id).update({ sends: n, send: false, sentAt: Date.now(), msg, why: null });
     return { why: null };
   }
@@ -145,7 +164,7 @@ export function createOffice({ fs }) {
     return all.docs.map((d) => { const s = d.data(), a = by.get(d.id), mine = open.filter((i) => i.shop === d.id), its = links.filter((l) => l.shop === d.id); return { id: d.id, name: s.name, type: s.type, created: s.created, on: s.on, link: its.some((l) => l.state === 'on') ? 'on' : its.length ? 'away' : 'off', own: Boolean(set.sender) && its.some((l) => l.phone === set.sender), status: a?.status ?? 'none', monthly: a?.monthly ?? 0, next: a?.next ?? null, owed: mine.reduce((x, i) => x + i.total - i.paid, 0), late: mine.filter((i) => i.due < today()).reduce((x, i) => x + i.total - i.paid, 0) }; }).sort((a, b) => b.late - a.late || b.created - a.created);
   }
   return {
-    settings, bill, send, addInvoice, cancelInvoice, saveAccount, pay, cancelPay, shops,
+    settings, bill, send, sendPaid, addInvoice, cancelInvoice, saveAccount, pay, cancelPay, shops,
     async overview() {
       const [all, set, taken] = await Promise.all([shops(), settings(), list(payments.where('day', '>=', `${today().slice(0, 7)}-01`))]), sum = (k, l = all) => l.reduce((a, s) => a + s[k], 0), active = all.filter((s) => s.status === 'active');
       return { shops: all, businesses: all.length, active: active.length, monthly: sum('monthly', active), owed: sum('owed'), late: sum('late'), taken: taken.reduce((a, p) => a + p.amount, 0), sender: { phone: set.sender, ...(await sender(set)) } };

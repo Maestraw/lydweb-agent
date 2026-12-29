@@ -5,6 +5,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_
 const { fire } = await import('./fire.js');
 const { createApp } = await import('./app.js');
 const { pretend } = await import('./pretend.js');
+const { createAuth } = await import('./auth.js');
 export const { fs, auth } = fire({ projectId: process.env.GCLOUD_PROJECT });
 export const model = pretend({ wait: [5, 30] });
 const server = createApp({ fs, auth, model }).listen(0);
@@ -20,11 +21,15 @@ export function person(session) {
     return j;
   };
 }
+const people = createAuth({ auth, fs, webKey: () => 'emulator' }); let boss;
 export async function business(type = 'laundry', extra = {}) {
   const login = tel(), items = type === 'gym' ? [{ name: 'Monthly membership', price: '25', unit: 'month' }, { name: 'Day pass', price: '3', unit: 'day' }] : [{ name: 'Wash and fold', price: '2', unit: 'kg' }, { name: 'Suit', price: '7.50', unit: 'each' }, { name: 'Curtains', price: '', unit: 'kg' }];
-  const { session } = await person()('POST', '/setup', { type, name: `Test ${type}`, person: 'Owner', login, password: 'long enough', items, ...extra });
+  boss ??= (async () => { const b = tel(); await people.admin({ login: b, password: 'long enough', name: 'Boss' }); return person(await people.signIn(b, 'long enough')); })();
+  const { id } = await (await boss)('POST', '/admin/shops', { type, name: `Test ${type}`, person: 'Owner', login, password: 'long enough', items, setup: 0, monthly: 0, ...extra });
+  await fs.collection('agentAccounts').doc(id).delete(); // the tests of the subscriptions make their own
+  const session = await people.signIn(login, 'long enough');
   const call = person(session), me = await call('GET', '/me');
-  return { call, session, id: me.user.shop, me, login };
+  return { call, session, id, me, login };
 }
 export const online = (id) => fs.collection('agentLinks').doc(id).set({ shop: id, state: 'on', wanted: false, created: 1 }, { merge: true });
 export const until = async (fn, ms = 8000) => { for (const end = Date.now() + ms; ;) { const v = await fn(); if (v) return v; assert.ok(Date.now() < end, 'it took too long'); await new Promise((r) => setTimeout(r, 40)); } };

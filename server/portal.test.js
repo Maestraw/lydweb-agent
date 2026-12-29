@@ -14,8 +14,8 @@ test('signing in, roles, and one business never sees another', async () => {
   const a = await business(), b = await business('gym'), nobody = person();
   await nobody('GET', '/me', undefined, 401); await person('x.y')('GET', '/me', undefined, 401);
   await nobody('POST', '/login', { login: a.login, password: 'wrong wrong' }, 401);
-  await nobody('POST', '/setup', { type: 'laundry', name: 'Copy', person: 'X', login: a.login, password: 'long enough' }, 400);
-  await nobody('POST', '/setup', { type: 'constructor', name: 'X', person: 'X', login: tel(), password: 'long enough' }, 400);
+  // There is no signing up, and nothing that costs money is open to strangers.
+  await nobody('POST', '/setup', { type: 'laundry', name: 'X', person: 'X', login: tel(), password: 'long enough' }, 404); await nobody('GET', '/types', undefined, 401); await nobody('POST', '/extract', { type: 'laundry', text: 'x' }, 401); await nobody('GET', '/facebook?q=sparkle', undefined, 401);
   const c = await a.call('POST', '/customers', { name: 'Rudo', phone: tel() });
   await b.call('GET', `/customers/${c.id}`, undefined, 404);
   const login = tel(); await a.call('POST', '/team', { name: 'Tino', login, password: 'long enough', role: 'staff' });

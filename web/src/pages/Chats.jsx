@@ -16,6 +16,7 @@ export function Bubble({ m }) {
   return (
     <Box sx={{ alignSelf: theirs ? 'flex-start' : 'flex-end', maxWidth: '82%', bgcolor: theirs ? '#fff' : m.who === 'agent' ? '#E3F3E8' : '#E8F0FA', border: `1px solid ${C.line}`, borderRadius: 2.5, px: 1.5, py: 1 }}>
       {!theirs && <Typography fontSize={12} color="text.secondary" fontWeight={600}>{m.by ? `${WHO[m.who]}: ${m.by}` : WHO[m.who]}</Typography>}
+      {m.file && <Typography variant="body2" fontWeight={600}>{m.file}</Typography>}
       <Typography sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.text}</Typography>
       <Typography fontSize={12} color="text.secondary" textAlign="right">{ago(m.at)}{!theirs && m.state === 'waiting' ? ' · sending' : ''}{m.state === 'failed' && <Tone tone="bad"> · not sent: {m.error}</Tone>}</Typography>
     </Box>

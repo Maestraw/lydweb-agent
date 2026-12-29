@@ -4,7 +4,7 @@ import { Typography } from '../components/text.jsx';
 import { PageHeader, SearchAdd, Show, Tone, Empty, Form, SimpleDialog, Line, Row, Reason, Choose, DateField, useToast } from '../components/kit.jsx';
 import { api, useLoad, usd, inCash, day, when, newKey } from '../api.js';
 import { printPage } from '../phone.js';
-import { Money, cash, owing } from '../components/money.jsx';
+import { Money, cash, owing, said } from '../components/money.jsx';
 import { useApp } from '../ctx.js';
 
 export const Plan = ({ c }) => (c.state === 'ok' ? <Tone tone="ok">Paid until {day(c.paidUntil)}</Tone> : c.state === 'soon' ? <Tone tone="warn">Ends {day(c.paidUntil)}</Tone> : c.state === 'over' ? <Tone tone="bad">Ended {day(c.paidUntil)}</Tone> : c.state === 'left' ? <Tone>Left {day(c.left)}</Tone> : <Tone>No plan</Tone>);
@@ -20,7 +20,7 @@ const MONTHS = { month: 1, '3 months': 3, '6 months': 6, year: 12 };
 function Pay({ c, onDone }) {
   const { shop, today } = useApp(), toast = useToast(), [key] = useState(newKey), plans = c.left ? [] : shop.items.filter((i) => i.price !== ''), debt = c.debt ?? 0, start = plans.find((i) => i.id === c.planId) ?? plans.find((i) => i.name === c.plan) ?? plans[0] ?? { id: 'debt', price: String(debt / 100) };
   const sum = (id, n) => (id === 'debt' ? String(debt / 100) : String(Math.round(Number(plans.find((i) => i.id === id).price) * 100 * (Number(n) || 0)) / 100));
-  return <Form initial={{ item: start.id, times: '1', ...cash(start.price), day: today, carry: 'yes' }} label="Record payment" done="" save={(f) => api('/pay', { ...f, carry: f.carry === 'yes', customer: c.id, key })} onDone={(r) => { toast(r.paidUntil ? `Paid until ${day(r.paidUntil)}` : 'Payment recorded'); onDone(r); }}>
+  return <Form initial={{ item: start.id, times: '1', ...cash(start.price), day: today, carry: 'yes' }} label="Record payment" done="" save={(f) => api('/pay', { ...f, carry: f.carry === 'yes', customer: c.id, key })} onDone={(r) => { toast(...said(r, r.paidUntil ? `Paid until ${day(r.paidUntil)}` : 'Payment recorded')); onDone(r); }}>
     {(f, set, setF) => { const old = f.item === 'debt', item = plans.find((i) => i.id === f.item), months = MONTHS[item?.unit], late = !old && c.paidUntil && c.paidUntil < f.day && (months || item?.unit === 'week'), n = Number(f.times) || 1, until = months && day(addMonths(f.carry === 'yes' ? c.paidUntil : f.day, months * n)); return <>
       <Row><Choose label="For" options={[...plans.map((i) => [i.id, `${i.name} · $${i.price}`]), ...(debt ? [['debt', `Old debt · ${usd(debt)}`]] : [])]} value={f.item} onChange={(e) => setF((x) => owing({ ...x, item: e.target.value, times: e.target.value === 'debt' ? '1' : x.times }, sum(e.target.value, x.times)))} helperText={old ? 'You can enter a part of it as the amount.' : undefined} />{!old && <TextField label="How many times" value={f.times} onChange={(e) => setF((x) => owing({ ...x, times: e.target.value }, sum(x.item, e.target.value)))} sx={{ maxWidth: { sm: 150 } }} />}</Row>
       {late && <Choose label="They were overdue. The payment counts" value={f.carry} onChange={set('carry')} options={[['yes', `From ${day(c.paidUntil)}, when the last one ended`], ['no', 'From the day they pay, for somebody who stayed away']]} helperText={until && `They will be paid until ${until}.`} />}

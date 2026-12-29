@@ -1,7 +1,7 @@
 // Customers, what is being done for them, and what they paid. Money is in cents.
 import { TYPES, PERIOD, stageOf } from './types.js';
 import { createMembers, goesOn, planOf, covers } from './members.js';
-import { newId, phone, digits, cents, fail, text, today, isDay, niceDay, addTime, fill, usd, took, upTo, paidWords } from './util.js';
+import { newId, phone, digits, cents, fail, text, today, isDay, niceDay, addTime, fill, usd, took, upTo, paidWords, METHODS } from './util.js';
 import { shopRef, notify } from './queue.js';
 
 export function createBook(fs, shopId, shop) {
@@ -126,6 +126,17 @@ export function createBook(fs, shopId, shop) {
     log(by, `Payment of ${paidWords(money)}`);
     return r;
   }
+  const receipt = async (id) => { const p = await read(ref.collection('payments').doc(id)) ?? fail(404, 'Not found'); return { ...p, method: METHODS[p.method] ?? p.method, shop: { name: shop.name, address: shop.address } }; };
+  /** Sends the receipt as a PDF, with the same in words. By itself after a payment (once), and again when somebody asks. */
+  async function sendReceipt(id, again = true) {
+    const p = await receipt(id), c = await read(customers.doc(p.customer)) ?? fail(404, 'Not found'); if (p.cancelled) fail(400, 'That payment was cancelled.');
+    if (shop.held) return { why: 'your Lydweb Agent subscription is paused' };
+    const what = p.item ? `${p.times > 1 ? `${p.times} x ` : ''}${p.item}` : `${type.jobs.label[0]} ${p.no}`, no = p.receipt ?? '', j = p.job ? await read(jobs.doc(p.job)) : null, left = j ? j.total - j.paid : p.debt ? p.left : 0;
+    const pdf = { file: `Receipt ${no || id}.pdf`, title: `Receipt ${no}`.trim(), from: shop.name, where: shop.address || '', to: [c.name, c.phone], facts: [{ a: 'Paid on', b: niceDay(p.day) }, { a: 'Payment method', b: `${p.method}${p.ref ? `, ref ${p.ref}` : ''}` }, ...(p.paidUntil ? [{ a: 'Paid until', b: niceDay(p.paidUntil) }] : [])],
+      items: [{ a: what, b: paidWords(p) }], sums: [{ a: 'Paid', b: paidWords(p), strong: true }, ...(left > 0 ? [{ a: 'Left to pay', b: usd(left) }] : [])], foot: ['Thank you.', 'Not a fiscal tax invoice'] };
+    const why = await notify(fs, shopId, { phone: c.phone, name: c.name, id: again ? `p-${id}-${Math.floor(Date.now() / 60000)}` : `p-${id}`, pdf, text: [`${shop.name}: receipt ${no}`.trim(), `Hi ${c.name.startsWith('+') ? '' : c.name.split(' ')[0]}, thank you. We received ${paidWords(p)} (${p.method}${p.ref ? `, ref ${p.ref}` : ''}) on ${niceDay(p.day)} for ${what}.`.replace('Hi ,', 'Hi,'), p.paidUntil && `You are paid until ${niceDay(p.paidUntil)}.`, left > 0 && `Left to pay: ${usd(left)}.`].filter(Boolean).join('\n') });
+    return { why };
+  }
   /** Nothing is ever deleted: a wrong payment is cancelled, with a reason, the newest first. */
   async function cancelPay(id, why, by) {
     const reason = text(why, 200) || fail(400, 'Write why.');
@@ -148,7 +159,7 @@ export function createBook(fs, shopId, shop) {
     log(by, `${left ? 'Left' : 'Came back'}: ${id}`);
   }
   return {
-    type, log, saveCustomer, customerOf, addJob, editJob, moveJob, pay, cancelPay, leave, message, members,
+    type, log, saveCustomer, customerOf, addJob, editJob, moveJob, pay, receipt, sendReceipt, cancelPay, leave, message, members,
     customer: async (id) => { const c = await read(customers.doc(id)) ?? fail(404, 'Not found'); return { ...dress(c), jobs: (await list(jobs.where('customer', '==', id).limit(100))).sort((a, b) => b.created - a.created), payments: (await list(ref.collection('payments').where('customer', '==', id).limit(100))).sort((a, b) => b.at - a.at) }; },
     findCustomer: async (tel) => { const c = await read(customers.doc(digits(tel) || '-')); return c && dress(c); },
     async customers({ q = '', filter = '' } = {}) {

@@ -5,6 +5,7 @@ import { business, stop, tel, fs, until } from '../server/testkit.js';
 import { chatRef, notify } from '../server/queue.js';
 import { locker, session } from './sessions.js';
 import { onePerson, readMessage } from './link.js';
+import { drawPdf } from './pdf.js';
 import { startWorker } from './worker.js';
 import pino from 'pino';
 after(stop);
@@ -14,7 +15,7 @@ function whatsapp(phone, { scan = true } = {}) {
   const w = { sent: [], sockets: [], failNext: 0 };
   w.connect = (o) => {
     const s = { ev: new EventEmitter(), user: { id: `${phone.slice(1)}:7@s.whatsapp.net` }, o, sendPresenceUpdate: async () => {}, end: () => { s.over = true; }, logout: async () => { s.out = true; }, requestPairingCode: async () => 'ABCD1234',
-      sendMessage: async (to, m, x) => { if (w.failNext-- > 0) throw new Error('no'); w.sent.push({ to, text: m.text, id: x.messageId }); } };
+      sendMessage: async (to, m, x) => { if (w.failNext-- > 0) throw new Error('no'); w.sent.push({ to, text: m.text ?? m.caption, id: x.messageId, ...(m.document && { file: m.fileName, type: m.mimetype, bytes: m.document }) }); } };
     w.sockets.push(s);
     s.open = () => { o.auth.creds.me = { id: s.user.id }; o.auth.creds.account = { details: Buffer.from('x') }; s.ev.emit('creds.update'); s.ev.emit('connection.update', { connection: 'open' }); };
     s.close = (code) => s.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: code } } } });
@@ -39,6 +40,18 @@ test('the link is stored locked, and only opens in its own place', async () => {
   const raw = (await fs.collection('agentSessions').doc(b.id).get()).data().v; assert.equal(Buffer.from(raw).includes('SECRETNUMBER'), false);
   const again = await session(fs, b.id, locks, logger); assert.equal(again.auth.creds.me.id, 'SECRETNUMBER'); assert.equal(Buffer.from((await again.auth.keys.get('session', ['a.0']))['a.0']).toString(), 'SECRETKEY');
   await assert.rejects(session(fs, b.id, locker('cd'.repeat(32)), logger)); assert.throws(() => locks.open(raw, 'another-shop'));
+});
+
+test('a paid invoice and a receipt go out as a PDF, once, and as words when it cannot be drawn', async () => {
+  const b = await business('gym'), num = tel(), w = whatsapp(num), c = await b.call('POST', '/customers', { name: 'Rudo Moyo', phone: tel() });
+  const k = work(w); await k.begin;
+  try {
+    await b.call('POST', '/links', {}); await until(async () => (await b.call('GET', '/links')).list[0]?.qr === 'qr-text'); last(w).open(); await until(async () => (await state(b)).state === 'on');
+    const pay = { key: 'pdf-pay-key', customer: c.id, item: b.me.shop.items[0].id, amount: 662.5, currency: 'ZWG', rate: 26.5, method: 'ecocash', ref: 'E9', send: true }; assert.equal((await b.call('POST', '/pay', pay)).why, null); await b.call('POST', '/pay', pay);
+    await until(() => w.sent.length); await new Promise((r) => setTimeout(r, 300)); assert.equal(w.sent.length, 1, 'pressed twice, sent once'); const [m] = w.sent; assert.deepEqual([m.file, m.type, m.bytes.subarray(0, 5).toString()], ['Receipt R-00001.pdf', 'application/pdf', '%PDF-']); assert.match(m.text, /We received ZiG 662\.50 \(\$25\) \(EcoCash, ref E9\)/);
+    await notify(fs, b.id, { phone: c.phone, id: 'broken-pdf', text: 'only words', pdf: { file: 'x.pdf' } }); await until(() => w.sent.length === 2); assert.deepEqual([w.sent[1].text, w.sent[1].file], ['only words', undefined]);
+  } finally { await k.stop(); await fs.collection('agentLinks').doc(b.id).delete(); }
+  assert.ok((await drawPdf({ title: 'T', from: 'F', items: Array.from({ length: 80 }, (_, i) => ({ a: `Line ${i} with a long name that goes on and on and on, to the next line`, b: '$1' })) })).length > 2000);
 });
 
 test('scan, talk, restart, unlink', async () => {

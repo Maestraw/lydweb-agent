@@ -10,7 +10,7 @@ import DeleteIcon from '@mui/icons-material/DeleteOutlined';
 import { Typography } from '../components/text.jsx';
 import { PageHeader, SearchAdd, Show, Stat, Tone, Empty, Form, SimpleDialog, Line, Reason, Choose, DateField, Row, AddButton, useToast } from '../components/kit.jsx';
 import { Frame } from '../components/frame.jsx';
-import { Money, cash, owing } from '../components/money.jsx';
+import { Money, cash, owing, said } from '../components/money.jsx';
 import { api, useLoad, usd, day, newKey } from '../api.js';
 import { printPage } from '../phone.js';
 import { Ctx, useApp } from '../ctx.js';
@@ -29,23 +29,23 @@ const PayRows = ({ rows, onOpen, named }) => <Rows rows={rows} empty="No payment
 
 /** Records money that came in. shop: a business already chosen. invoice: the one that is paid. */
 function Pay({ shop, invoice, onClose, onDone }) {
-  const { today, rates, reload } = useApp(), all = useLoad(shop ? null : '/admin/overview'), [id, setId] = useState(shop ?? ''), q = useLoad(id ? `/admin/shops/${id}` : null), [key] = useState(newKey), list = (all.data?.shops ?? []).filter((s) => s.status !== 'none');
+  const { today, rates, reload } = useApp(), toast = useToast(), all = useLoad(shop ? null : '/admin/overview'), [id, setId] = useState(shop ?? ''), q = useLoad(id ? `/admin/shops/${id}` : null), [key] = useState(newKey), list = (all.data?.shops ?? []).filter((s) => s.status !== 'none');
   return <SimpleDialog open onClose={onClose} title="Record a payment"><Stack spacing={2}>
     {!shop && <Show q={all}>{() => (list.length ? <Choose label="Business" value={id} onChange={(e) => setId(e.target.value)} options={list.map((s) => [s.id, s.name])} /> : <Alert severity="info">No business has a subscription yet. Open one under Businesses and set it up.</Alert>)}</Show>}
     {id && <Show q={q}>{(s) => { const a = s.account, open = s.invoices.filter((i) => i.state === 'open' || i.state === 'late'), pick = invoice ?? open.at(-1)?.id ?? (a.setupDone ? 'months' : 'setup');
       const cost = (w, n) => { const i = open.find((x) => x.id === w); return (i ? i.total - i.paid : w === 'setup' ? a.setup : w === 'months' ? a.monthly * (Number(n) || 0) : 0) / 100 || ''; };
-      return <Form key={id} label="Record payment" done="Payment recorded" initial={{ for: pick, months: '1', note: '', day: today, ...cash(cost(pick, 1)) }} save={(f) => api('/admin/pay', { ...f, shop: id, key })} onDone={() => { reload(); onDone(); }}>{(f, set, setF) => <>
+      return <Form key={id} label="Record payment" done="" initial={{ for: pick, months: '1', note: '', day: today, ...cash(cost(pick, 1)) }} save={(f) => api('/admin/pay', { ...f, shop: id, key })} onDone={(r) => { toast(...said(r, 'Payment recorded')); reload(); onDone(); }}>{(f, set, setF) => <>
         <Choose label="For" value={f.for} onChange={(e) => setF((x) => owing({ ...x, for: e.target.value }, cost(e.target.value, x.months)))} options={[...open.map((i) => [i.id, `Invoice ${i.no}: ${usd(i.total - i.paid)}`]), ...(!a.setupDone ? [['setup', `Setup fee: ${usd(a.setup)}`]] : []), ['months', 'Subscription, paid ahead'], ['other', 'Something else']]} />
         {f.for === 'months' && <TextField label="How many months" value={f.months} onChange={(e) => setF((x) => owing({ ...x, months: e.target.value }, cost('months', e.target.value)))} helperText={open.length ? 'There are open invoices. Money for those belongs to them.' : 'These months will not be invoiced again.'} />}
         {f.for === 'other' && <TextField label="What for" value={f.note} onChange={set('note')} />}
-        <Money f={f} setF={setF} rates={rates} /><DateField label="Paid on" value={f.day} onChange={set('day')} /></>}</Form>; }}</Show>}
+        <Money f={f} setF={setF} rates={rates} paper={open.some((i) => i.id === f.for) ? 'Send the invoice, with this payment on it, as a PDF on WhatsApp' : 'Send the receipt as a PDF on WhatsApp'} /><DateField label="Paid on" value={f.day} onChange={set('day')} /></>}</Form>; }}</Show>}
   </Stack></SimpleDialog>;
 }
 function Payment({ p, onClose, onDone }) {
-  const [cancel, setCancel] = useState(false);
+  const [cancel, setCancel] = useState(false), [busy, setBusy] = useState(false), toast = useToast(), send = async () => { setBusy(true); try { await api(`/admin/payments/${p.id}/send`, {}); toast('The PDF is being sent'); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); } };
   if (cancel) return <Reason title="Cancel this payment" text="It stays in the records as cancelled, and what it paid for is open again." label="Cancel the payment" path={`/admin/payments/${p.id}/cancel`} onClose={() => setCancel(false)} onDone={onDone} />;
   return <SimpleDialog open onClose={onClose} title={`Payment ${p.receipt}`}><Paper className="printable" sx={{ p: 2.5 }}><Typography fontWeight={700} textAlign="center" sx={{ mb: 1.5 }}>Lydweb</Typography><Line label="Receipt">{p.receipt}</Line><Line label="Business">{p.name}</Line><Line label="For">{p.what}</Line><Line label="Paid on">{day(p.day)}</Line><Line label="Payment method">{p.how}{p.ref && `, ref ${p.ref}`}</Line><Line label="Paid" strong>{p.words}</Line>{p.rate > 1 && <Line label="Rate for $1">{p.rate}</Line>}<Line label="Recorded by">{p.by}</Line>{p.cancelled && <Line label="Cancelled"><Tone tone="bad">{day(p.cancelled)}: {p.why}</Tone></Line>}<Typography variant="body2" color="text.secondary" textAlign="center" sx={{ mt: 1.5 }}>Not a fiscal tax invoice</Typography></Paper>
-    <Box sx={{ display: 'flex', gap: 1, mt: 2 }}><Button onClick={() => printPage(`Receipt ${p.receipt}`)}>Print</Button>{!p.cancelled && <Button color="error" onClick={() => setCancel(true)}>Cancel payment</Button>}</Box></SimpleDialog>;
+    <Box sx={{ display: 'flex', gap: 1, mt: 2 }}>{!p.cancelled && <Button variant="contained" disabled={busy} onClick={send}>Send on WhatsApp</Button>}<Button onClick={() => printPage(`Receipt ${p.receipt}`)}>Print</Button>{!p.cancelled && <Button color="error" onClick={() => setCancel(true)}>Cancel payment</Button>}</Box></SimpleDialog>;
 }
 function Invoice({ id, onClose, onChanged }) {
   const q = useLoad(`/admin/invoices/${id}`), toast = useToast(), [mode, setMode] = useState(''), [busy, setBusy] = useState(false), done = () => { setMode(''); q.reload(); onChanged(); };

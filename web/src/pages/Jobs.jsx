@@ -4,7 +4,7 @@ import DeleteIcon from '@mui/icons-material/DeleteOutlined';
 import { Typography } from '../components/text.jsx';
 import { PageHeader, AddButton, Show, Tone, Empty, Form, SimpleDialog, Line, Choose, DateField, Row, useToast } from '../components/kit.jsx';
 import { api, useLoad, usd, day, newKey } from '../api.js';
-import { Money, cash } from '../components/money.jsx';
+import { Money, cash, said } from '../components/money.jsx';
 import { useApp } from '../ctx.js';
 
 const name = (stages, k) => stages.find((s) => s.key === k)?.label ?? 'Cancelled';
@@ -44,7 +44,7 @@ function Job({ job: j, onClose, onDone, onEdit }) {
   const { type, shop, link, go } = useApp(), toast = useToast(), stages = type.jobs.stages, at = stages.findIndex((s) => s.key === j.stage), next = j.open ? stages[at + 1] : null, owes = j.total - j.paid;
   const [tell, setTell] = useState(true), [busy, setBusy] = useState(false), [paying, setPaying] = useState(false), [cancel, setCancel] = useState(false), [key] = useState(newKey), words = next && j.messages[next.key];
   const move = async (stage, say) => { setBusy(true); try { const r = await api(`/jobs/${j.id}/move`, { stage, tell: say }); toast(r.told ? 'Done. The customer is being told on WhatsApp.' : r.why ? `Done, but no message was sent: ${r.why}.` : 'Done', r.why ? 'warning' : 'success'); onDone(); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); } };
-  if (paying) return <SimpleDialog open onClose={onClose} title={`Payment for ${type.jobs.label[0].toLowerCase()} ${j.no}`}><Form initial={cash(owes / 100)} label="Record payment" done="Payment recorded" save={(f) => api('/pay', { ...f, job: j.id, key })} onDone={onDone}>{(f, _set, setF) => <Money f={f} setF={setF} rates={shop.rates} />}</Form></SimpleDialog>;
+  if (paying) return <SimpleDialog open onClose={onClose} title={`Payment for ${type.jobs.label[0].toLowerCase()} ${j.no}`}><Form initial={cash(owes / 100)} label="Record payment" done="" save={(f) => api('/pay', { ...f, job: j.id, key })} onDone={(r) => { toast(...said(r, 'Payment recorded')); onDone(); }}>{(f, _set, setF) => <Money f={f} setF={setF} rates={shop.rates} />}</Form></SimpleDialog>;
   return (
     <SimpleDialog open onClose={onClose} title={`${type.jobs.label[0]} ${j.no}`}>
       <Typography fontWeight={600}>{j.name}</Typography><Typography color="text.secondary" sx={{ mb: 1 }}>{j.phone}</Typography>

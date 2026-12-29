@@ -64,7 +64,8 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   admin('post', '/invoices/:id/send', async (q) => { const r = await office.send(idOf(q.params.id)); if (r.why) fail(400, `Not sent: ${r.why}.`); });
   admin('post', '/invoices/:id/cancel', (q) => office.cancelInvoice(idOf(q.params.id), q.body.reason, q.user.name));
   admin('get', '/payments', (q) => office.payments(q.query.month));
-  admin('post', '/pay', (q) => office.pay(q.body, q.user.name));
+  admin('post', '/pay', async (q) => { const r = await office.pay(q.body, q.user.name); return q.body.send ? { ...r, told: true, why: await office.sendPaid(r.id, false).then((x) => x.why, () => 'something went wrong') } : r; });
+  admin('post', '/payments/:id/send', async (q) => { const r = await office.sendPaid(idOf(q.params.id)); if (r.why) fail(400, `Not sent: ${r.why}.`); });
   admin('post', '/payments/:id/cancel', (q) => office.cancelPay(idOf(q.params.id), q.body.reason, q.user.name));
   admin('get', '/settings', async () => { const s = await office.settings(); return { ...s, senders: await office.senders() }; });
   admin('put', '/settings', (q) => office.saveSettings(q.body));
@@ -80,13 +81,10 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
     faqs: (Array.isArray(b.faqs) ? b.faqs : []).slice(0, 60).map((f) => ({ q: text(f.q, 300), a: text(f.a, 800) })).filter((f) => f.q && f.a),
   });
   const typeOf = (v) => (Object.hasOwn(TYPES, v ?? '') ? v : fail(400, 'Choose what kind of business it is.'));
-  open('get', '/types', () => publicTypes);
-  open('post', '/setup', async (req) => {
-    slow(from(req), 10); slow('all', 100);
-    await makeShop(req.body ?? {});
-    return { session: await people.signIn(req.body.login, req.body.password) };
-  });
-  /** A new business with its owner. */
+  /** For anybody who is signed in, the admin too. */
+  const inside = (method, path, fn) => open(method, path, async (req) => { req.user = await people.who(req.headers.authorization) ?? fail(401, 'Please sign in.'); return fn(req); });
+  inside('get', '/types', () => publicTypes);
+  /** A new business with its owner. Only the admin makes one: there is no signing up. */
   async function makeShop(b) {
     const type = typeOf(b.type), id = newId();
     const shop = { type, ...row(b, type), items: items(b.items, type), agent: text(b.agent, 40) || 'the assistant', on: false, alert: phone(b.alert), alertName: text(b.alertName, 40), alertShare: Boolean(b.alertShare), pauseHours: CONFIG.PAUSE_HOURS, limit: CONFIG.FREE_REPLIES, created: Date.now() };
@@ -95,9 +93,9 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
     return id;
   }
   open('post', '/login', async (req) => { slow(`login ${from(req)}`, 60); return { session: await people.signIn(req.body?.login, req.body?.password) }; });
-  // Reading a website or flyer is open to somebody who is setting up, so it is counted.
-  open('post', '/extract', async (req) => { const u = await people.who(req.headers.authorization); slow(`read ${u?.id ?? from(req)}`, u ? 20 : 6); if (!u) slow('read all', 60); return extract(model, req.body ?? {}); });
-  open('get', '/facebook', async (req) => { const q = text(req.query.q, 500), link = /\.com/i.test(q); slow(`${link ? 'link' : 'find'} ${from(req)}`, link ? 20 : 300); if (link) slow('link all', 100); return suggest(q, req.query.kind, page); });
+  // Reading a website, flyer or Facebook page costs something, so it is counted.
+  inside('post', '/extract', async (req) => { slow(`read ${req.user.id}`, 20); return extract(model, req.body ?? {}); });
+  inside('get', '/facebook', async (req) => { const q = text(req.query.q, 500), link = /\.com/i.test(q); slow(`${link ? 'link' : 'find'} ${req.user.id}`, link ? 20 : 300); return suggest(q, req.query.kind, page); });
   const view = (s) => ({ ...s, items: (s.items ?? []).map((i) => ({ ...i, price: i.price == null ? '' : String(i.price / 100) })) });
   /** How the numbers are together: on when any of them works. */
   const linked = (all) => ({ link: ['on', 'away', 'scan', 'starting'].find((s) => all.some((l) => l.state === s)) ?? 'off', numbers: all.map((l) => ({ id: l.id, name: l.name ?? '', phone: l.phone ?? '', state: l.state ?? 'off' })) });
@@ -228,14 +226,14 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   m('delete', '/notices/:id', OWNER, (q, x) => x.dropNotice(chatId(q)));
   m('post', '/notices/:id/send', OWNER, async (q, x) => { running(q); slow(`notice ${q.shopId}`, 5); const r = await x.sendNotice(chatId(q)); q.book.log(q.user.name, `Sent a notice to ${r.planned}`); return r; });
   m('get', '/report/:id', OWNER, (q, x) => x.report(q.params.id));
-  m('get', '/payments/:id', ANY, (q, x) => x.receipt(chatId(q)));
-  m('post', '/payments/:id/send', ANY, (q, x) => x.sendReceipt(chatId(q)));
+  route('get', '/payments/:id', ANY, (q) => q.book.receipt(chatId(q)));
+  route('post', '/payments/:id/send', ANY, (q) => q.book.sendReceipt(chatId(q)));
   route('post', '/payments/:id/cancel', OWNER, (q) => q.book.cancelPay(chatId(q), q.body.reason, q.user.name));
   route('get', '/jobs', ANY, async (q) => (await q.book.jobs(q.query.all !== '1')).map((j) => ({ ...j, messages: Object.fromEntries(q.book.type.jobs.stages.filter((s) => s.tell).map((s) => [s.key, q.book.message(j, s.key)])) })));
   route('post', '/jobs', ANY, (q) => q.book.addJob({ ...q.body, by: q.user.name }, { id: /^[\w-]{8,60}$/.test(q.body.key ?? '') ? q.body.key : undefined }));
   route('put', '/jobs/:id', ANY, (q) => q.book.editJob(chatId(q), q.body));
   route('post', '/jobs/:id/move', ANY, (q) => q.book.moveJob(chatId(q), q.body.stage, q.body.tell !== false, q.user.name));
-  route('post', '/pay', ANY, (q) => q.book.pay(q.body, q.user.name));
+  route('post', '/pay', ANY, async (q) => { const r = await q.book.pay(q.body, q.user.name); return q.body.send ? { ...r, told: true, why: await q.book.sendReceipt(r.id, false).then((x) => x.why, () => 'something went wrong') } : r; }); // the payment stands, whether or not the receipt could go
 
   // ---------- the team ----------
   route('get', '/team', OWNER, (q) => people.team(q.shopId));

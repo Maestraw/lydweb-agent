@@ -1,6 +1,6 @@
 # Lydweb Agent
 
-An assistant that answers a business's WhatsApp, and a portal to run the business from. The owner picks the kind of
+An assistant that answers a business's WhatsApp, and a portal to run the business from. Lydweb makes the business (there is no signing up) and picks the kind of
 business (laundry or gym for now), says what customers should know, scans a QR code, and the agent starts answering.
 
 | Kind | What the portal keeps | What the agent does by itself |
@@ -81,7 +81,8 @@ read -rs P && printf %s "$P" | GOOGLE_CLOUD_PROJECT=<project> node server/admin.
 
 A new business gets its first invoice at once (setup fee, and the first month when it starts that day). After that
 `agentMorning` makes an invoice each month and `agentSweep` sends it on WhatsApp between 8:00 and 18:00, from the linked
-number chosen under Settings. A month is never invoiced twice. Pausing a subscription stops the agent of that business.
+number chosen under Settings, as a PDF (`connector/pdf.js`; only its words are stored). When a payment is recorded, the invoice with the
+payment on it goes out at once, and customers of a business get a receipt the same way. A month is never invoiced twice. Pausing a subscription stops the agent of that business.
 
 **Money.** Prices and sums are in US dollars. Every payment has a method and a currency (US dollar, ZiG, Rand); for another
 currency the rate of the day is typed in, and both amounts are kept (`took` in `server/util.js`).
