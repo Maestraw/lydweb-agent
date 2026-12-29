@@ -4,12 +4,13 @@ import { TYPES } from './types.js';
 import { CONFIG } from './config.js';
 import { createAuth } from './auth.js';
 import { createBook } from './book.js';
+import { createOffice } from './office.js';
 import { hoursOf } from './plan.js';
 import { shopRef, chatRef, waitingRef, receive, personWrote, numbers, sendFrom, dropWaiting, alertFrom, out } from './queue.js';
 import { answer, used } from './answer.js';
 import { extract, page } from './extract.js';
 import { suggest } from './facebook.js';
-import { newId, phone, cents, fail, problem, text, digits, today } from './util.js';
+import { newId, phone, cents, fail, problem, text, digits, today, isDay } from './util.js';
 
 const OWNER = ['owner'], ANY = ['owner', 'staff'];
 const REMIND_WORDS = ['name', 'shop', 'date', 'price', 'owed', 'debt', 'pay'];
@@ -44,6 +45,30 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
     res.json((await fn(req)) ?? { ok: true });
   });
 
+  // ---------- Lydweb's own side ----------
+  const office = createOffice({ fs }), idOf = (v) => (/^[\w~-]{1,140}$/.test(v ?? '') ? v : fail(404, 'Not found'));
+  /** Only for the admin. Somebody else hears that there is nothing here. */
+  const admin = (method, path, fn) => open(method, `/admin${path}`, async (req) => { const u = await people.who(req.headers.authorization) ?? fail(401, 'Please sign in.'); if (u.role !== 'admin') fail(404, 'Not found'); req.user = u; req.body ??= {}; return fn(req); });
+  app.get('/api/me', async (req, res, next) => { const u = await people.who(req.headers.authorization); return u?.role === 'admin' ? res.json({ admin: true, user: { name: u.name, role: u.role }, today: today(), rates: (await office.settings()).rates }) : next(); });
+  admin('get', '/overview', () => office.overview());
+  admin('get', '/shops/:id', async (q) => { const id = idOf(q.params.id), s = await office.shop(id); return { ...s, people: (await people.team(id)).map(({ name, login, role, active }) => ({ name, login, role, active })) }; });
+  admin('post', '/shops', async (q) => {
+    const b = q.body, tel = phone(b.contactPhone) ?? (String(b.login).includes('@') ? fail(400, 'Enter the WhatsApp number the invoices go to.') : phone(b.login)); cents(b.setup, 'setup fee') ?? fail(400, 'Enter the setup fee.'); cents(b.monthly, 'monthly fee') ?? fail(400, 'Enter the monthly fee.'); if (b.next && !isDay(b.next)) fail(400, 'That day does not look right.'); // before anything is made
+    const id = await makeShop(b), r = await office.saveAccount(id, { contact: b.person, phone: tel, setup: b.setup, monthly: b.monthly, next: b.next, first: b.first, send: b.send }, q.user.name);
+    return { id, invoices: r?.invoices ?? [] };
+  });
+  admin('put', '/shops/:id', (q) => office.saveAccount(idOf(q.params.id), q.body, q.user.name));
+  admin('post', '/shops/:id/invoices', (q) => office.addInvoice(idOf(q.params.id), q.body, q.user.name));
+  admin('get', '/invoices', (q) => office.invoices(q.query.all !== '1'));
+  admin('get', '/invoices/:id', (q) => office.invoice(idOf(q.params.id)));
+  admin('post', '/invoices/:id/send', async (q) => { const r = await office.send(idOf(q.params.id)); if (r.why) fail(400, `Not sent: ${r.why}.`); });
+  admin('post', '/invoices/:id/cancel', (q) => office.cancelInvoice(idOf(q.params.id), q.body.reason, q.user.name));
+  admin('get', '/payments', (q) => office.payments(q.query.month));
+  admin('post', '/pay', (q) => office.pay(q.body, q.user.name));
+  admin('post', '/payments/:id/cancel', (q) => office.cancelPay(idOf(q.params.id), q.body.reason, q.user.name));
+  admin('get', '/settings', async () => { const s = await office.settings(); return { ...s, senders: await office.senders() }; });
+  admin('put', '/settings', (q) => office.saveSettings(q.body));
+
   // ---------- the business ----------
   const items = (given, type) => (Array.isArray(given) ? given : []).slice(0, 300).map((i) => ({
     id: /^\w{4,40}$/.test(i.id ?? '') ? i.id : newId(), name: text(i.name, 80) || fail(400, 'Every line on the price list needs a name.'), price: cents(i.price, `price of ${text(i.name, 40)}`),
@@ -58,12 +83,17 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   open('get', '/types', () => publicTypes);
   open('post', '/setup', async (req) => {
     slow(from(req), 10); slow('all', 100);
-    const b = req.body ?? {}, type = typeOf(b.type), id = newId();
+    await makeShop(req.body ?? {});
+    return { session: await people.signIn(req.body.login, req.body.password) };
+  });
+  /** A new business with its owner. */
+  async function makeShop(b) {
+    const type = typeOf(b.type), id = newId();
     const shop = { type, ...row(b, type), items: items(b.items, type), agent: text(b.agent, 40) || 'the assistant', on: false, alert: phone(b.alert), alertName: text(b.alertName, 40), alertShare: Boolean(b.alertShare), pauseHours: CONFIG.PAUSE_HOURS, limit: CONFIG.FREE_REPLIES, created: Date.now() };
     const user = await people.add({ login: b.login, password: b.password, name: b.person, shop: id, role: 'owner' });
     try { await shopRef(fs, id).create(shop); } catch (e) { await people.remove(user); throw e; }
-    return { session: await people.signIn(b.login, b.password) };
-  });
+    return id;
+  }
   open('post', '/login', async (req) => { slow(`login ${from(req)}`, 60); return { session: await people.signIn(req.body?.login, req.body?.password) }; });
   // Reading a website or flyer is open to somebody who is setting up, so it is counted.
   open('post', '/extract', async (req) => { const u = await people.who(req.headers.authorization); slow(`read ${u?.id ?? from(req)}`, u ? 20 : 6); if (!u) slow('read all', 60); return extract(model, req.body ?? {}); });
@@ -182,19 +212,21 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   route('put', '/customers/:id', ANY, (q) => q.book.saveCustomer({ ...q.body, id: chatId(q) }, q.user.name));
   // ---------- members: only for a kind of business that has them ----------
   const m = (method, path, who, fn) => route(method, path, who, (q) => fn(q, q.book.members ?? fail(404, 'Not found')));
-  m('post', '/customers/:id/remind', ANY, (q, x) => x.remind(chatId(q), q.user.name));
+  /** Nothing goes to many people while the subscription is paused. */
+  const running = (q) => (q.shop.held ? fail(400, 'Your Lydweb Agent subscription is paused, so nothing is sent.') : q);
+  m('post', '/customers/:id/remind', ANY, (q, x) => x.remind(chatId(running(q)), q.user.name));
   m('post', '/customers/:id/left', ANY, (q) => q.book.leave(chatId(q), Boolean(q.body.left), q.user.name));
   m('get', '/members/overview', ANY, (_q, x) => x.overview());
   m('get', '/reminders', ANY, (_q, x) => x.ready());
   m('get', '/reminders/sent', ANY, (_q, x) => x.sentReminders());
-m('post', '/reminders', ANY, async (q, x) => { slow(`reminders ${q.shopId}`, 60); const r = await x.planReminders(); if (r.why) fail(400, `Not sent: ${r.why}.`); return r; });
+  m('post', '/reminders', ANY, async (q, x) => { running(q); slow(`reminders ${q.shopId}`, 60); const r = await x.planReminders(); if (r.why) fail(400, `Not sent: ${r.why}.`); return r; });
   m('get', '/sending', ANY, (_q, x) => x.progress());
   m('post', '/sending/:id/stop', OWNER, async (q, x) => { const r = await x.stopRun(chatId(q)); q.book.log(q.user.name, `Stopped ${r.stopped} messages that were waiting`); return r; });
   m('get', '/notices/reach', OWNER, (_q, x) => x.reach());
   m('post', '/notices', OWNER, (q, x) => x.saveNotice(null, q.body, q.user.name));
   m('put', '/notices/:id', OWNER, (q, x) => x.saveNotice(chatId(q), q.body, q.user.name));
   m('delete', '/notices/:id', OWNER, (q, x) => x.dropNotice(chatId(q)));
-  m('post', '/notices/:id/send', OWNER, async (q, x) => { slow(`notice ${q.shopId}`, 5); const r = await x.sendNotice(chatId(q)); q.book.log(q.user.name, `Sent a notice to ${r.planned}`); return r; });
+  m('post', '/notices/:id/send', OWNER, async (q, x) => { running(q); slow(`notice ${q.shopId}`, 5); const r = await x.sendNotice(chatId(q)); q.book.log(q.user.name, `Sent a notice to ${r.planned}`); return r; });
   m('get', '/report/:id', OWNER, (q, x) => x.report(q.params.id));
   m('get', '/payments/:id', ANY, (q, x) => x.receipt(chatId(q)));
   m('post', '/payments/:id/send', ANY, (q, x) => x.sendReceipt(chatId(q)));

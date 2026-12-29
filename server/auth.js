@@ -40,8 +40,16 @@ export function createAuth({ auth, fs, webKey }) {
     return user;
   }
   const mine = async (shop, id) => { const u = (await users.doc(id).get()).data(); return u?.shop === shop ? u : fail(404, 'Not found'); };
+  /** Only for admin.js: the account of Lydweb itself. It belongs to no business. */
+  async function admin({ login, password, name }) {
+    const id = uid(loginOf(login)), had = (await users.doc(id).get()).data();
+    if (!had) { await add({ login, password, name, shop: null, role: 'admin' }); return 'The admin account is made.'; }
+    if (had.role !== 'admin') fail(400, 'Somebody of a business already signs in with that. Use another number or email.');
+    await auth.updateUser(id, { password: strong(password) }); await users.doc(id).update({ version: newId() });
+    return 'The admin account has the new password.';
+  }
   return {
-    add, signIn, who, uid, remove: (id) => Promise.all([auth.deleteUser(id), users.doc(id).delete()]),
+    admin, add, signIn, who, uid, remove: (id) => Promise.all([auth.deleteUser(id), users.doc(id).delete()]),
     team: async (shop) => (await users.where('shop', '==', shop).get()).docs.map((d) => ({ id: d.id, login: d.data().login, name: d.data().name, role: d.data().role, active: d.data().active })),
     async change(shop, id, b, me) {
       const u = await mine(shop, id), role = b.role ?? u.role, active = b.active ?? u.active;

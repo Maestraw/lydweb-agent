@@ -63,7 +63,7 @@ async function work({ fs, model }, shopId, chatId) {
       const now = Date.now(), hour = new Date(now).toISOString().slice(0, 13), inHour = c.hour === hour ? c.hourN ?? 0 : 0;
       const quiet = async (extra = {}) => settle(seq, () => extra);
       let state;
-      if (!shop || c.personal || c.stopped || (c.pausedUntil ?? 0) > now || (!shop.on && !c.test) || seq <= (c.handled ?? 0)) state = await quiet();
+      if (!shop || c.personal || c.stopped || (c.pausedUntil ?? 0) > now || ((!shop.on || shop.held) && !c.test) || seq <= (c.handled ?? 0)) state = await quiet();
       else if (inHour >= CONFIG.CHAT_PER_HOUR) state = await quiet({ needs: 'Very many messages in an hour. The agent stopped in case it is another robot.', needsAt: now });
       else if (!c.test && await used(fs, shopId) >= (shop.limit ?? CONFIG.FREE_REPLIES)) state = await quiet({ needs: 'The agent has used all its replies for this month.', needsAt: now });
       else {

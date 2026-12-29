@@ -13,6 +13,7 @@ export const stop = () => server.close();
 export const tel = () => `+26377${String(Math.floor(Math.random() * 1e7)).padStart(7, '0')}`;
 export function person(session) {
   return async (method, path, body, status = 200) => {
+    if (/\/pay$/.test(path)) body = { method: 'cash', currency: 'USD', ...body };
     const r = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, { method, headers: { 'Content-Type': 'application/json', 'X-App': 'lydweb', ...(session && { Authorization: `Session ${session}` }) }, body: body && JSON.stringify(body) });
     const j = await r.json();
     assert.equal(r.status, status, `${method} ${path}: ${JSON.stringify(j).slice(0, 300)}`);

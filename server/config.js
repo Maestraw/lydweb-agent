@@ -17,5 +17,11 @@ export const CONFIG = {
   DAILY_MOST: num('DAILY_MOST', 20), // and what they can change it to
   KEEP_DAYS: num('KEEP_DAYS', 90), // how long the records of the sending are kept
   KEEP_WAITING: num('KEEP_WAITING', 7), // days a message waits for WhatsApp to be linked again
+  SETUP_FEE: num('SETUP_FEE', 2000), // what Lydweb asks for, in cents, until the admin changes it
+  MONTHLY_FEE: num('MONTHLY_FEE', 1000),
+  DUE_DAYS: num('DUE_DAYS', 7), // days to pay an invoice
+  INVOICE_FROM: num('INVOICE_FROM', 8), // invoices go out by themselves between these hours
+  INVOICE_TO: num('INVOICE_TO', 18),
+  INVOICE_QUIET_DAYS: num('INVOICE_QUIET_DAYS', 30), // the agent leaves the chat with somebody who got an invoice to a person
   MAX_TEXT: num('MAX_TEXT', 4000),
 };

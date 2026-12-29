@@ -4,7 +4,8 @@ import BackIcon from '@mui/icons-material/ChevronLeft';
 import NextIcon from '@mui/icons-material/ChevronRight';
 import { Typography } from '../components/text.jsx';
 import { PageHeader, Show, Line } from '../components/kit.jsx';
-import { useLoad, usd, day } from '../api.js';
+import { useLoad, usd, inCash, day } from '../api.js';
+import { printPage } from '../phone.js';
 import { useApp } from '../ctx.js';
 import { C } from '../theme.js';
 
@@ -24,7 +25,7 @@ export default function Reports() {
           <Line label="Joined">{r.joined}</Line><Line label="Left">{r.left}</Line><Line label="Reminders sent">{r.reminders}</Line></Part>
         <Part title="Money taken, last 6 months"><Box role="table">{r.months.map((m) => <Box role="row" key={m.month} title={`${name(m.month)}: ${usd(m.total)}`} sx={{ display: 'grid', gridTemplateColumns: '44px 1fr 92px', alignItems: 'center', gap: 1, py: 0.6 }}>
           <Typography role="cell" variant="body2" color="text.secondary">{name(m.month, 'short')}</Typography><Box role="cell">{m.total > 0 && <Box sx={{ height: 14, width: `${(m.total / most) * 100}%`, minWidth: 3, bgcolor: C.blue, borderRadius: '0 4px 4px 0', printColorAdjust: 'exact' }} />}</Box><Typography role="cell" variant="body2" textAlign="right" fontWeight={m.month === month ? 700 : 400}>{usd(m.total)}</Typography></Box>)}</Box></Part>
-        <Part title="How it was paid">{rows(r.methods)}</Part><Part title="By plan">{rows(r.plans)}</Part>
-      </Paper><Button sx={{ mt: 1.5 }} onClick={() => print()}>Print or save as PDF</Button></Box>; }}</Show>
+        <Part title="How it was paid">{rows(r.methods)}</Part>{r.currencies.some((x) => x.key !== 'USD') && <Part title="In which currency">{r.currencies.map((x) => <Line key={x.key} label={`${x.name} (${x.n})`}>{inCash({ currency: x.key, given: x.given, amount: x.total })}</Line>)}</Part>}<Part title="By plan">{rows(r.plans)}</Part>
+      </Paper><Button sx={{ mt: 1.5 }} onClick={() => printPage(`${shop.name} ${name(month)}`)}>Print or save as PDF</Button></Box>; }}</Show>
   </>;
 }

@@ -18,10 +18,11 @@ function Members() {
 }
 export default function Home() {
   const { shop, type, go, owner, ...app } = useApp(), q = useLoad('/home', 15000), link = q.data?.link ?? app.link, on = q.data?.on ?? shop.on, numbers = q.data?.numbers ?? app.numbers, off = link === 'on' ? numbers.filter((n) => n.state !== 'on') : [];
-  const word = link === 'on' && on ? 'The agent is answering on WhatsApp' : link === 'away' ? 'WhatsApp is connecting again…' : link !== 'on' ? 'WhatsApp is not linked' : 'The agent is switched off';
+  const word = shop.held ? 'Paused' : link === 'on' && on ? 'The agent is answering on WhatsApp' : link === 'away' ? 'WhatsApp is connecting again…' : link !== 'on' ? 'WhatsApp is not linked' : 'The agent is switched off';
   return (
     <>
-      <PageHeader title={shop.name} sub={<Tone tone={link === 'on' && on ? 'ok' : 'warn'}>{word}</Tone>} right={owner && (link === 'off' || (link === 'on' && !on)) && <Button variant="contained" onClick={() => go('agent')}>{link === 'on' ? 'Switch it on' : 'Link WhatsApp'}</Button>} />
+      <PageHeader title={shop.name} sub={<Tone tone={link === 'on' && on && !shop.held ? 'ok' : 'warn'}>{word}</Tone>} right={owner && (link === 'off' || (link === 'on' && !on)) && <Button variant="contained" onClick={() => go('agent')}>{link === 'on' ? 'Switch it on' : 'Link WhatsApp'}</Button>} />
+      {shop.held && <Alert severity="error" sx={{ mb: 2 }}>Your Lydweb Agent subscription is paused: the agent does not answer and nothing is sent. Please contact Lydweb.</Alert>}
       {off.length > 0 && <Alert severity="warning" sx={{ mb: 2 }} action={owner && <Button onClick={() => go('agent')}>Look</Button>}>Not connected: {off.map((n) => n.name || n.phone || 'a WhatsApp number').join(', ')}. Messages to {off.length > 1 ? 'these numbers' : 'this number'} do not reach the agent now.</Alert>}
       <Show q={q}>{(d) => <>
         {d.replies >= d.limit * 0.8 && <Alert severity="warning" sx={{ mb: 2 }}>The agent has used {d.replies} of its {d.limit} replies this month.{d.replies >= d.limit ? ' It has stopped until the 1st.' : ''}</Alert>}

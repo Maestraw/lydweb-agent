@@ -29,6 +29,9 @@ export function useLoad(path, every = 0) {
   }, [path, n, every]);
   return { ...state, reload: useCallback(() => bump((x) => x + 1), []) };
 }
+/** Money as it was handed over: $40, or ZiG 1,060 ($40). Also for a payment that was cancelled. */
+const SIGN = { ZWG: 'ZiG ', ZAR: 'R' };
+export const inCash = (p) => { const d = usd(p.cancelled ? p.was : p.amount); return SIGN[p.currency] ? `${SIGN[p.currency]}${usd(p.given).slice(1)} (${d})` : d; };
 export const newKey = () => crypto.randomUUID();
 export const usd = (c) => `$${((c || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/\.00$/, '')}`;
 export const day = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(d.slice(0, 4) !== String(new Date().getFullYear()) && { year: 'numeric' }) }) : '');

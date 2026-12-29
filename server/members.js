@@ -1,11 +1,11 @@
 // What only businesses with members have (gyms): who owes what, reminders, notices, receipts and the monthly report.
 import { PERIOD } from './types.js';
 import { CONFIG } from './config.js';
-import { newId, fail, text, today, isDay, niceDay, addTime, fill, usd } from './util.js';
+import { newId, fail, text, today, isDay, niceDay, addTime, fill, usd, METHODS, CURRENCIES, paidWords } from './util.js';
 import { shopRef, chatRef, notify } from './queue.js';
 import { createPlan } from './plan.js';
 
-const SOON = 7, METHODS = { cash: 'Cash', ecocash: 'EcoCash', innbucks: 'InnBucks', bank: 'Bank transfer', card: 'Card' };
+const SOON = 7;
 const times = (p, n) => ({ months: (p.months ?? 0) * n, days: (p.days ?? 0) * n });
 /** A plan that begins again when it ends. A day pass does not, so nobody owes for the next one. */
 export const goesOn = (item) => { const p = PERIOD[item?.unit]; return p && (p.months || p.days) ? p : null; };
@@ -110,7 +110,7 @@ export function createMembers(fs, shopId, shop, type, read) {
   const receipt = async (id) => { const p = await read(payments.doc(id)) ?? fail(404, 'Not found'); return { ...p, method: METHODS[p.method] ?? p.method, shop: { name: shop.name, address: shop.address } }; };
   async function sendReceipt(id) {
     const p = await receipt(id), c = await read(customers.doc(p.customer)) ?? fail(404, 'Not found'); if (p.cancelled) fail(400, 'That payment was cancelled.');
-    const why = await notify(fs, shopId, { phone: c.phone, name: c.name, id: `p-${id}`, text: [`${shop.name}: receipt ${p.receipt ?? ''}`.trim(), `Hi ${first(c)}, thank you. We received ${usd(p.amount)} (${p.method}${p.ref ? `, ref ${p.ref}` : ''}) on ${niceDay(p.day)}${p.item ? ` for ${p.item}` : ''}.`, p.paidUntil && `You are paid until ${niceDay(p.paidUntil)}.`].filter(Boolean).join('\n') });
+    const why = await notify(fs, shopId, { phone: c.phone, name: c.name, id: `p-${id}`, text: [`${shop.name}: receipt ${p.receipt ?? ''}`.trim(), `Hi ${first(c)}, thank you. We received ${paidWords(p)} (${p.method}${p.ref ? `, ref ${p.ref}` : ''}) on ${niceDay(p.day)}${p.item ? ` for ${p.item}` : ''}.`, p.paidUntil && `You are paid until ${niceDay(p.paidUntil)}.`].filter(Boolean).join('\n') });
     return { why };
   }
 
@@ -154,7 +154,7 @@ export function createMembers(fs, shopId, shop, type, read) {
     const [paid, joined, left, reminders, stood] = await Promise.all([paidBetween(start, last), between(customers, 'joined'), between(customers, 'left'), between(ref.collection('reminders'), 'day'), ref.collection('months').doc(month).get()]);
     const real = paid.filter((p) => !p.cancelled), mine = real.filter((p) => p.day >= from), sum = (l) => l.reduce((a, p) => a + p.amount, 0);
     const by = (f) => Object.values(mine.reduce((o, p) => { const k = f(p); o[k] ??= { name: k, n: 0, total: 0 }; o[k].n++; o[k].total += p.amount; return o; }, {})).sort((a, b) => b.total - a.total);
-    return { month, taken: sum(mine), payments: mine.length, methods: by((p) => METHODS[p.method] ?? p.method), plans: by((p) => p.item ?? 'Other'), joined, left, reminders, stood: stood.data() ?? null, months: Array.from({ length: 6 }, (_, i) => { const m = addTime(start, { months: i }).slice(0, 7); return { month: m, total: sum(real.filter((p) => p.day.startsWith(m))) }; }) };
+    return { month, taken: sum(mine), payments: mine.length, methods: by((p) => METHODS[p.method] ?? p.method), currencies: Object.keys(CURRENCIES).map((k) => { const l = mine.filter((p) => (p.currency ?? 'USD') === k); return { key: k, name: CURRENCIES[k].name, n: l.length, given: l.reduce((a, p) => a + (p.given ?? p.amount), 0), total: sum(l) }; }).filter((x) => x.n), plans: by((p) => p.item ?? 'Other'), joined, left, reminders, stood: stood.data() ?? null, months: Array.from({ length: 6 }, (_, i) => { const m = addTime(start, { months: i }).slice(0, 7); return { month: m, total: sum(real.filter((p) => p.day.startsWith(m))) }; }) };
   }
   return { dress, withDebt, ready, planReminders, remind, sendPlanned, rulesChanged, progress: () => plan.progress(), stopRun: async (id) => ({ stopped: await plan.stop(await plan.waitingOf(id)) }), receipt, sendReceipt, saveNotice, sendNotice, dropNotice, reach, overview, report, sentReminders: () => list(ref.collection('reminders').orderBy('at', 'desc').limit(200)) };
 }

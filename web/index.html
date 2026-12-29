@@ -2,15 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/icon.png" />
     <title>Lydweb Agent</title>
     <style>
-      /* On a phone the app runs under the clock and the buttons of Android. */
-      body { padding-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0)); padding-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0)); }
       @media print {
         body * { visibility: hidden; }
         .printable, .printable * { visibility: visible; }
+        /* What is not printed takes no room either, or the paper gets empty pages. */
+        #root div { min-height: 0 !important; }
+        main { padding: 0 !important; }
+        main :not(:has(.printable)):not(.printable):not(.printable *) { display: none !important; }
         .printable { border: 0 !important; max-width: none !important; }
         /* A paper inside a dialog: let it run over as many pages as it needs. */
         body:has(.MuiDialog-root) #root { display: none; }

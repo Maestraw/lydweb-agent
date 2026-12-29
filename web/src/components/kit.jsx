@@ -78,8 +78,8 @@ export const Empty = ({ children }) => <Box sx={{ py: 5, textAlign: 'center', co
 export const Fail = ({ error }) => <Alert severity="error">{error?.message || 'Could not load.'}</Alert>;
 
 export function Show({ q, children }) {
-  if (q.loading && !q.data) return <Loading />;
   if (q.error) return <Fail error={q.error} />;
+  if (q.data == null) return <Loading />; // also before it was asked for
   return children(q.data);
 }
 

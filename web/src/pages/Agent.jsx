@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Paper, TextField, Button, Stack, Alert, Tabs, Tab, Switch, IconButton, Chip } from '@mui/material';
+import { Box, Paper, TextField, Button, Stack, Alert, Tabs, Tab, Switch, IconButton, Chip, useMediaQuery } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import DeleteIcon from '@mui/icons-material/DeleteOutlined';
 import QRCode from 'qrcode';
@@ -8,19 +8,22 @@ import { PageHeader, Show, Tone, Form, useToast, Empty } from '../components/kit
 import { About, Takeover } from '../components/parts.jsx';
 import { Bubble } from './Chats.jsx';
 import { api, useLoad } from '../api.js';
+import { inApp } from '../phone.js';
 import { useApp } from '../ctx.js';
 import { C } from '../theme.js';
 
 function Qr({ text }) { const [src, set] = useState(''); useEffect(() => { QRCode.toDataURL(text, { width: 280, margin: 2 }).then(set); }, [text]); return src ? <img src={src} width={280} height={280} alt="QR code to link WhatsApp" /> : null; }
 
 const wide = { xs: 'column', sm: 'row' };
-/** Two ways to start: scan, or type a code on the same phone. */
+/** Two ways to start: scan, or type a code. On a phone the code comes first: nobody can scan their own screen. */
 function Start({ start, busy }) {
-  const [phone, setPhone] = useState('');
+  const [phone, setPhone] = useState(''), small = useMediaQuery('(max-width:900px)'), typed = inApp || small;
+  const scan = <Box><Button variant={typed ? 'text' : 'contained'} disabled={busy} onClick={() => start({})}>Show the QR code</Button></Box>;
   return <>
-    <Box><Button variant="contained" disabled={busy} onClick={() => start({})}>Show the QR code</Button></Box>
-    <Typography variant="body2" color="text.secondary">Reading this on the same phone? Then you cannot scan it. Get a code to type in instead:</Typography>
-    <Stack direction={wide} spacing={1}><TextField label="WhatsApp number of the business" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="077…" sx={{ maxWidth: 320 }} /><Button variant="outlined" disabled={busy || !phone.trim()} onClick={() => start({ phone })}>Get a code</Button></Stack>
+    {!typed && scan}
+    <Typography variant="body2" color="text.secondary">{typed ? 'Get a code, then type it into WhatsApp on the phone that has this number. It can be this phone.' : 'Reading this on the same phone? Then you cannot scan it. Get a code to type in instead:'}</Typography>
+    <Stack direction={wide} spacing={1}><TextField label="WhatsApp number of the business" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="077…" sx={{ maxWidth: 320 }} /><Button variant={typed ? 'contained' : 'outlined'} disabled={busy || !phone.trim()} onClick={() => start({ phone })}>Get a code</Button></Stack>
+    {typed && <><Typography variant="body2" color="text.secondary">Is WhatsApp on another phone? Then you can scan instead:</Typography>{scan}</>}
   </>;
 }
 const NameField = (p) => <TextField label="Name of this number" placeholder="Avondale shop" helperText="Your team and the agent see it. Customers do not." slotProps={{ htmlInput: { maxLength: 40 } }} sx={{ maxWidth: 420 }} {...p} />;

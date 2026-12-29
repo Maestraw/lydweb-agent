@@ -30,3 +30,19 @@ export function addTime(day, { months = 0, days = 0 }) {
 }
 /** Puts values in a message: {name} becomes the name. */
 export const fill = (t, values) => t.replace(/\{(\w+)\}/g, (_, k) => values[k] ?? '').replace(/ +([,.!])/g, '$1').replace(/ {2,}/g, ' ').trim();
+
+// ---------- money that comes in ----------
+export const METHODS = { cash: 'Cash', ecocash: 'EcoCash', innbucks: 'InnBucks', bank: 'Bank transfer', card: 'Card' };
+/** What people pay with. Prices, debts and every sum are in US dollars; another currency is changed at the rate of that day. */
+export const CURRENCIES = { USD: { name: 'US dollar', sign: '$' }, ZWG: { name: 'ZiG', sign: 'ZiG ' }, ZAR: { name: 'Rand', sign: 'R' } };
+/** Reads a payment: { amount: cents in dollars, currency, given: cents as handed over, rate, method, ref }. */
+export function took(b) {
+  const method = Object.hasOwn(METHODS, b.method ?? '') ? b.method : fail(400, 'Choose the payment method.'), currency = Object.hasOwn(CURRENCIES, b.currency ?? '') ? b.currency : fail(400, 'Choose the currency.');
+  const given = cents(b.amount) || fail(400, 'Enter the amount.'), rate = currency === 'USD' ? 1 : Number(String(b.rate ?? '').trim());
+  if (!(rate > 0 && rate < 1e6)) fail(400, `Enter how much ${CURRENCIES[currency].name} makes $1.`);
+  return { amount: Math.round(given / rate) || fail(400, 'That is less than one cent.'), currency, given, rate, method, ref: text(b.ref, 60) };
+}
+/** Changing money never comes out to the cent: a little too much in another currency pays exactly what is owed. */
+export const upTo = (p, owed) => (p.currency !== 'USD' && p.amount > owed && p.amount <= owed * 1.01 + 1 ? owed : p.amount);
+/** "$40", or "ZiG 1,060 ($40)". */
+export const paidWords = (p) => (!p.currency || p.currency === 'USD' ? usd(p.amount) : `${CURRENCIES[p.currency].sign}${(p.given / 100).toLocaleString('en-US', { minimumFractionDigits: 2 }).replace(/\.00$/, '')} (${usd(p.amount)})`);

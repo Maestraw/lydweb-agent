@@ -1,7 +1,7 @@
 // Customers, what is being done for them, and what they paid. Money is in cents.
 import { TYPES, PERIOD, stageOf } from './types.js';
 import { createMembers, goesOn, planOf, covers } from './members.js';
-import { newId, phone, digits, cents, fail, text, today, isDay, niceDay, addTime, fill, usd } from './util.js';
+import { newId, phone, digits, cents, fail, text, today, isDay, niceDay, addTime, fill, usd, took, upTo, paidWords } from './util.js';
 import { shopRef, notify } from './queue.js';
 
 export function createBook(fs, shopId, shop) {
@@ -87,19 +87,18 @@ export function createBook(fs, shopId, shop) {
     return { ...j, told: Boolean(tell && words && !why), why };
   }
   async function pay(b, by) {
-    const amount = cents(b.amount) ?? fail(400, 'Enter the amount.'), id = /^[\w-]{8,60}$/.test(b.key ?? '') ? b.key : newId();
-    if (amount <= 0) fail(400, 'Enter the amount.');
-    const paidRef = ref.collection('payments').doc(id), n = Math.round(Number(b.times ?? 1)), on = b.day || today(), refNo = text(b.ref, 60);
+    const money = took(b), id = /^[\w-]{8,60}$/.test(b.key ?? '') ? b.key : newId();
+    const paidRef = ref.collection('payments').doc(id), n = Math.round(Number(b.times ?? 1)), on = b.day || today(), refNo = money.ref;
     if (!(n >= 1 && n <= 24)) fail(400, 'Enter how many times, from 1 to 24.');
     if (!isDay(on) || on > today()) fail(400, 'The day of the payment cannot be after today.');
-    if (refNo && (await ref.collection('payments').where('ref', '==', refNo).get()).docs.some((d) => d.id !== id && !d.data().cancelled && d.data().method === (text(b.method, 20) || 'cash'))) fail(400, 'That reference is already recorded.');
+    if (refNo && (await ref.collection('payments').where('ref', '==', refNo).get()).docs.some((d) => d.id !== id && !d.data().cancelled && d.data().method === money.method)) fail(400, 'That reference is already recorded.');
     const r = await fs.runTransaction(async (t) => {
       const count = ref.collection('counters').doc('receipts'), [had, no] = await t.getAll(paidRef, count);
       if (had.exists) return { id, paidUntil: had.data().paidUntil ?? null };
-      const number = (no.data()?.n ?? 0) + 1, row = { amount, at: Date.now(), day: on, by, method: text(b.method, 20) || 'cash', ref: refNo, receipt: `R-${String(number).padStart(5, '0')}` };
+      const number = (no.data()?.n ?? 0) + 1, row = { ...money, at: Date.now(), day: on, by, receipt: `R-${String(number).padStart(5, '0')}` };
       if (b.job) {
         const j = (await t.get(jobs.doc(b.job))).data() ?? fail(404, 'Not found');
-        if (amount > j.total - j.paid) fail(400, `They only owe ${usd(j.total - j.paid)}.`);
+        const amount = row.amount = upTo(money, j.total - j.paid); if (amount > j.total - j.paid) fail(400, `They only owe ${usd(j.total - j.paid)}.`);
         t.set(count, { n: number }); t.update(jobs.doc(b.job), { paid: j.paid + amount });
         t.create(paidRef, { ...row, job: b.job, no: j.no, customer: j.customer, name: j.name });
         return { id };
@@ -107,7 +106,7 @@ export function createBook(fs, shopId, shop) {
       const c = (await t.get(customers.doc(String(b.customer ?? '-')))).data() ?? fail(404, 'Not found');
       if (b.item === 'debt') {
         if (!(c.debt > 0)) fail(400, 'They have no old debt.');
-        if (amount > c.debt) fail(400, `Their old debt is only ${usd(c.debt)}.`);
+        const amount = row.amount = upTo(money, c.debt); if (amount > c.debt) fail(400, `Their old debt is only ${usd(c.debt)}.`);
         t.set(count, { n: number }); t.update(customers.doc(b.customer), { debt: c.debt - amount, remDebtTimes: 0 });
         t.create(paidRef, { ...row, item: 'Old debt', debt: true, left: c.debt - amount, customer: b.customer, name: c.name });
         return { id };
@@ -123,7 +122,8 @@ export function createBook(fs, shopId, shop) {
       t.create(paidRef, { ...row, item: item.name, times: n, customer: b.customer, name: c.name, paidUntil: counts ? paidUntil : null, from: counts ? from : null, before: counts ? { paidUntil: c.paidUntil ?? null, plan: c.plan ?? '', planId: c.planId ?? null, lastPay: c.lastPay ?? null } : null });
       return { id, paidUntil };
     });
-    log(by, `Payment of ${usd(amount)}`);
+    if (money.currency !== 'USD' && shop.rates?.[money.currency] !== money.rate) await ref.update({ [`rates.${money.currency}`]: money.rate }); // offered the next time
+    log(by, `Payment of ${paidWords(money)}`);
     return r;
   }
   /** Nothing is ever deleted: a wrong payment is cancelled, with a reason, the newest first. */

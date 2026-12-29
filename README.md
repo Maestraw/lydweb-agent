@@ -70,14 +70,34 @@ deleted after 90 days. Answers, receipts and booking messages do not count and n
 **Privacy.** Only the functions and the connector can read Firestore. The WhatsApp links are stored encrypted, with a key that is
 not in Firestore (`SESSION_KEY`; losing it means every business scans again). What customers write goes to Google's Gemini.
 
+## Lydweb's own dashboard
+
+The admin signs in on the same page as everybody else and gets another menu: businesses, subscriptions, invoices, payments,
+settings (`server/office.js`, `web/src/admin/`). No page can make somebody an admin; only this does, with the password as input:
+
+```
+read -rs P && printf %s "$P" | GOOGLE_CLOUD_PROJECT=<project> node server/admin.js <phone or email> "<name>"
+```
+
+A new business gets its first invoice at once (setup fee, and the first month when it starts that day). After that
+`agentMorning` makes an invoice each month and `agentSweep` sends it on WhatsApp between 8:00 and 18:00, from the linked
+number chosen under Settings. A month is never invoiced twice. Pausing a subscription stops the agent of that business.
+
+**Money.** Prices and sums are in US dollars. Every payment has a method and a currency (US dollar, ZiG, Rand); for another
+currency the rate of the day is typed in, and both amounts are kept (`took` in `server/util.js`).
+
 ## Android
 
 ```
 npm --prefix web run android:debug      # talks to npm start: adb reverse tcp:5031 tcp:5031
-npm --prefix web run android:release    # talks to the live server; needs a signing key first
+npm --prefix web run android:release    # talks to the live server; signed with the key in web/android/key.properties
 ```
 
 It needs `JAVA_HOME` (Java 21, Android Studio's `jbr` works) and `ANDROID_HOME`.
+
+It is the same portal, so a new page is in the app after a new build. Only two things are the app's own (`web/src/phone.js`,
+`PhonePlugin.java`): Android's back button, and printing or saving as PDF. On a phone, linking WhatsApp starts with a code
+to type in, because nobody can scan their own screen.
 
 ## Putting it live (not done yet)
 
