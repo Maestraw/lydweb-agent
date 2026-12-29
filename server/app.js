@@ -16,8 +16,8 @@ const OWNER = ['owner'], ANY = ['owner', 'staff'];
 const REMIND_WORDS = ['name', 'shop', 'date', 'price', 'owed', 'debt', 'pay'];
 export const publicTypes = Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, { label: t.label, customer: t.customer, members: !!t.members, fields: t.fields, items: t.items, jobs: t.jobs, tryAsk: t.tryAsk, remind: t.remind ?? null }]));
 
-export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = [] }) {
-  const app = express(), people = createAuth({ auth, fs, webKey }), links = fs.collection('agentLinks');
+export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = [], space }) {
+  const app = express(), people = createAuth({ auth, fs, webKey, space }), links = fs.collection('agentLinks');
   app.disable('x-powered-by');
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin', 'Cache-Control': 'private, no-store' }).vary('Origin');

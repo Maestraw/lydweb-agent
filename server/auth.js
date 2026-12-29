@@ -4,10 +4,12 @@ import { sha, newId, phone, fail, text } from './util.js';
 const HOURS = 12;
 const loginOf = (v) => { const s = text(v, 200).toLowerCase(); if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return s; return /^[+\d][\d\s()-]{6,}$/.test(s) ? phone(s) : fail(400, 'Enter an email address or a phone number.'); };
 
-export function createAuth({ auth, fs, webKey }) {
+/** space: 'test' for the test server in the cloud, so that its accounts are never the live ones. */
+export function createAuth({ auth, fs, webKey, space = '' }) {
+  const area = space ? `agent-${space}` : 'agent';
   const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
   const google = emulator ? `http://${emulator}/identitytoolkit.googleapis.com` : 'https://identitytoolkit.googleapis.com';
-  const users = fs.collection('agentUsers'), uid = (login) => `agent-${sha(login).slice(0, 40)}`, email = (login) => `${sha(login).slice(0, 40)}@agent.lydweb.invalid`;
+  const users = fs.collection('agentUsers'), uid = (login) => `${area}-${sha(login).slice(0, 40)}`, email = (login) => `${sha(login).slice(0, 40)}@${area}.lydweb.invalid`;
   const strong = (p) => (String(p ?? '').length >= 8 && String(p).length <= 200 ? String(p) : fail(400, 'The password must be at least 8 characters.'));
   const known = new Map(); // people checked in the last 30 seconds
 

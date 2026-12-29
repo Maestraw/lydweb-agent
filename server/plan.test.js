@@ -26,6 +26,7 @@ test('gym: ten a day from each number, the rest tomorrow, and every message acco
   // Other days and a lower limit: all of them get a new time. Sunday and Saturday stay free.
   const r = createPlan(fs, g.id, { remind: { days: [1, 2, 3, 4, 5], limit: 5 } }); await r.again(noon); all = await waiting(); assert.equal(all.length, 65); assert.ok(all.every((x) => ![0, 6].includes(new Date(`${x.day}T12:00:00Z`).getUTCDay()))); assert.ok(Object.values(by((x) => `${x.day}${x.via}`)).every((n) => n <= 5));
   assert.equal(await plan.stop(await waiting(), noon), 65); p = await plan.progress(noon); assert.deepEqual([p.runs[0].left, p.runs[0].stopped, p.numbers[0].used], [0, 65, 0]);
+  await shop.collection('runs').doc('r-1').update({ at: 1 }); // it was made at 5 in the morning, which may still be ahead
   // For real: one pays before their time, one number goes away, WhatsApp takes one and refuses one.
   await free(g.id); await fs.collection('agentLinks').doc(`${g.id}-2`).delete(); const people = []; for (const n of ['Ann', 'Ben', 'Cat']) people.push(await g.call('POST', '/customers', { name: n, phone: tel(), planId: month, paidUntil: D(-3) }));
   assert.equal((await g.call('POST', '/reminders', {})).planned, 3); await g.call('POST', '/pay', { customer: people[2].id, item: month, amount: 25 }); await fs.collection('agentLinks').doc(`${g.id}-1`).update({ state: 'off' });

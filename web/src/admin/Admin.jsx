@@ -11,7 +11,7 @@ import { Typography } from '../components/text.jsx';
 import { PageHeader, SearchAdd, Show, Stat, Tone, Empty, Form, SimpleDialog, Line, Reason, Choose, DateField, Row, AddButton, useToast } from '../components/kit.jsx';
 import { Frame } from '../components/frame.jsx';
 import { Money, cash, owing, said } from '../components/money.jsx';
-import { api, server, useServer, useLoad, usd, day, newKey } from '../api.js';
+import { api, server, place, useServer, useLoad, usd, day, newKey } from '../api.js';
 import { inApp, printPage } from '../phone.js';
 import { Ctx, useApp } from '../ctx.js';
 import Setup from '../pages/Setup.jsx';
@@ -120,8 +120,8 @@ function Payments() {
 /** Which server this one device talks to. */
 function Device() {
   const [to, setTo] = useState(null);
-  return <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 820, mb: 2 }}><Typography fontWeight={600}>This device</Typography><Typography sx={{ my: 0.5 }}>{server === 'live' ? <Tone tone="ok">Uses the live server</Tone> : <Tone tone="warn">Uses the test server</Tone>}</Typography>
-    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{server === 'live' ? 'The test server is the one on your computer. This device must be plugged into it. Other devices stay as they are.' : 'Your real businesses are on the live server.'}</Typography>
+  return <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 820, mb: 2 }}><Typography fontWeight={600}>This device</Typography><Typography sx={{ my: 0.5 }}>{server === 'live' ? <Tone tone="ok">Uses the live server</Tone> : <Tone tone="warn">Uses the test server {place === 'cloud' ? 'in the cloud' : 'on your computer'}</Tone>}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{server === 'live' ? 'For trying things. Plugged into your computer, this device uses the test server there; otherwise the one in the cloud. The two have separate accounts and businesses. Other devices stay as they are.' : 'Your real businesses are on the live server.'}</Typography>
     {to ? <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}><Button variant="contained" onClick={() => useServer(to)}>Yes, use the {to} server</Button><Button onClick={() => setTo(null)}>Cancel</Button></Box> : <Button variant="outlined" onClick={() => setTo(server === 'live' ? 'test' : 'live')}>Switch to {server === 'live' ? 'test' : 'live'}</Button>}</Paper>;
 }
 const Mine = () => { const [n, again] = useState(0); return <Paper sx={{ p: { xs: 2, sm: 3 }, maxWidth: 820, mt: 2 }}><Form key={n} initial={{ old: '', password: '' }} label="Change my password" done="Your password is changed" save={(f) => api('/admin/password', f)} onDone={() => again(n + 1)}>{(f, set) => <><Typography fontWeight={600}>Your own password</Typography><Row><TextField label="Password now" type="password" value={f.old} onChange={set('old')} autoComplete="current-password" /><TextField label="New password" type="password" value={f.password} onChange={set('password')} autoComplete="new-password" helperText="At least 12 characters: it opens every business" /></Row></>}</Form></Paper>; };

@@ -22,6 +22,11 @@ test('only the admin gets in, and nobody can make themselves one', async () => {
   await people.admin({ login, password: 'second password' }); await person()('POST', '/login', { login, password: 'first password' }, 401); boss = await enter('second password');
 });
 
+test('the test server in the cloud has accounts of its own', async () => {
+  const live = createAuth({ auth, fs, webKey: () => 'x' }), trial = createAuth({ auth, fs, webKey: () => 'x', space: 'test' }), who = `${tel()}`, id = await live.add({ login: who, password: 'live password', name: 'L', shop: 's', role: 'owner' }), other = await trial.add({ login: who, password: 'test password', name: 'T', shop: 's', role: 'owner' });
+  assert.notEqual(id, other); await live.signIn(who, 'live password'); await trial.signIn(who, 'test password'); await assert.rejects(live.signIn(who, 'test password')); await assert.rejects(trial.signIn(who, 'live password')); await Promise.all([live.remove(id), trial.remove(other)]);
+});
+
 test('the admin opens a business and gives new passwords, and the history says so', async () => {
   const a = await business('gym'), b = await business('gym'), { session } = await person()('POST', '/login', { login, password: 'second password' }), as = (shop, s = session) => person(s, { 'X-Shop': shop });
   const c = await a.call('POST', '/customers', { name: 'Rudo', phone: tel() }), v = as(a.id); assert.deepEqual([(await v('GET', '/me')).shop.name, (await v('GET', '/me')).user.visiting, (await v('GET', '/customers')).map((x) => x.id)], ['Test gym', true, [c.id]]); assert.deepEqual(await as(b.id)('GET', '/customers'), []);

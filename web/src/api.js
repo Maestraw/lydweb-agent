@@ -2,22 +2,37 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { inApp } from './phone.js';
 
-// Two servers: the live one, and the one of `npm start` on the computer a device is plugged into. The app uses the live one
-// until the admin switches that device. In a browser the address decides.
-const SERVERS = { live: 'https://africa-south1-project-14189b3c-4261-408c-b93.cloudfunctions.net/agent', test: 'http://localhost:5031/demo-lydweb-agent/africa-south1/agent' };
-export const server = inApp ? (localStorage.getItem('server') === 'test' ? 'test' : 'live') : location.hostname === 'localhost' ? 'test' : 'live';
-const SERVER = SERVERS[server];
+// The live server, and two for trying things: the one of `npm start` on the computer this device is plugged into, and one in the
+// cloud for when no computer is near. The app uses the live one until the admin switches that device. In a browser the address decides.
+const CLOUD = 'https://africa-south1-project-14189b3c-4261-408c-b93.cloudfunctions.net/agent', COMPUTER = 'http://localhost:5031/demo-lydweb-agent/africa-south1/agent';
+const onThis = !inApp && location.hostname === 'localhost';
+export const server = inApp ? (localStorage.getItem('server') === 'test' ? 'test' : 'live') : onThis ? 'test' : 'live';
+/** Where the test server is: computer or cloud. */
+export let place = 'computer';
+const near = () => fetch(`${COMPUTER}/api/me`, { signal: AbortSignal.timeout(2500) }).then(() => true, () => false);
+/** Before anything is drawn, and again when the app comes back to the screen: the computer when it answers, otherwise the cloud. */
+export async function choose() {
+  if (server === 'live' || onThis) return;
+  place = await near() ? 'computer' : 'cloud';
+  const back = async () => { if (document.visibilityState === 'visible' && !document.querySelector('.MuiModal-root') && (await near() ? 'computer' : 'cloud') !== place) again(); };
+  for (const e of ['resume', 'visibilitychange']) document.addEventListener(e, back); // Android itself says resume
+}
+const again = () => { visit.set(null); location.hash = ''; location.reload(); };
+const address = () => (server === 'live' ? CLOUD : place === 'cloud' ? `${CLOUD}Test` : COMPUTER);
 /** For this device only. Each server has its own sign-in, so going back needs no new one. */
-export const useServer = (v) => { localStorage.setItem('server', v); visit.set(null); location.hash = ''; location.reload(); };
+export const useServer = (v) => { localStorage.setItem('server', v); again(); };
 /** The signed-in session, kept on this device until they sign out or it runs out after 12 hours. */
-const KEY = `session-${server}`;
-export const session = { get: () => localStorage.getItem(KEY), set: (v) => (v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY)) };
+const KEY = () => `session-${server}${server === 'test' && place === 'cloud' ? '-cloud' : ''}`;
+export const session = { get: () => localStorage.getItem(KEY()), set: (v) => (v ? localStorage.setItem(KEY(), v) : localStorage.removeItem(KEY())) };
 /** The business the admin has opened, until they go back or close the page. */
 export const visit = { get: () => sessionStorage.getItem('visit'), set: (v) => (v ? sessionStorage.setItem('visit', v) : sessionStorage.removeItem('visit')) };
 export async function api(path, body, method) {
   const mine = session.get(), headers = { 'Content-Type': 'application/json', 'X-App': 'lydweb', ...(mine && { Authorization: `Session ${mine}` }), ...(mine && visit.get() && !path.startsWith('/admin') && { 'X-Shop': visit.get() }) };
-  const res = await fetch(`${SERVER}/api${path}`, { method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body) })
-    .catch(() => { throw new Error(server === 'test' ? 'The test server does not answer. Plug this device into the computer and start it there.' : 'No connection. Check the internet and try again.'); });
+  const res = await fetch(`${address()}/api${path}`, { method: method || (body === undefined ? 'GET' : 'POST'), headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    .catch(async () => {
+      if (inApp && server === 'test' && place === 'computer' && !(await near())) again(); // the cable was pulled out: go on in the cloud
+      throw new Error(onThis ? 'The test server does not answer. Start it on this computer.' : 'No connection. Check the internet and try again.');
+    });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) { if (res.status === 401 && mine && path !== '/login') { session.set(null); visit.set(null); dispatchEvent(new Event('signed-out')); } throw Object.assign(new Error(json.error || 'Something went wrong.'), { status: res.status }); }
   if (json.session) session.set(json.session);

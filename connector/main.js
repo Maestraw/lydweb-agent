@@ -7,7 +7,7 @@ import { locker } from './sessions.js';
 import { startWorker } from './worker.js';
 
 const local = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
-const { fs } = fire({ projectId: process.env.GOOGLE_CLOUD_PROJECT });
+const { fs } = fire({ projectId: process.env.GOOGLE_CLOUD_PROJECT, db: process.env.DATABASE });
 // Baileys writes keys and messages in its own log, so that one is off.
 const worker = startWorker({ fs, locks: locker(process.env.SESSION_KEY), logger: pino({ level: 'silent' }), most: Number(process.env.MOST_LINKS) || 150 });
 process.on('unhandledRejection', (e) => console.error('unexpected', e?.message ?? e)); // keep everybody else's link

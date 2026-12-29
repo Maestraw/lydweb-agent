@@ -11,6 +11,8 @@ export HOME=/var/lib/lydweb; mkdir -p $HOME
 ( umask 077; printf 'GOOGLE_CLOUD_PROJECT=%s\nSESSION_KEY=%s\nMOST_LINKS=30\n' "$P" "$KEY" > /run/connector.env )
 docker-credential-gcr configure-docker --registries=us-central1-docker.pkg.dev
 for i in 1 2 3 4 5; do docker pull "$IMAGE" && break; sleep 10; done
-docker stop -t 20 connector 2>/dev/null; docker rm -f connector 2>/dev/null
-docker run -d --name connector --restart always --memory 700m --log-opt max-size=5m --log-opt max-file=2 --env-file /run/connector.env "$IMAGE"
+# Two programs: the live one, and one for the test server, which may never take the memory of the live one.
+start() { docker stop -t 20 "$1" 2>/dev/null; docker rm -f "$1" 2>/dev/null; docker run -d --name "$1" --restart always --log-opt max-size=5m --log-opt max-file=2 --env-file /run/connector.env "${@:2}" "$IMAGE"; }
+start connector --memory 500m
+start connector-test --memory 220m --env DATABASE=lydweb-test --env MOST_LINKS=5
 docker image prune -af

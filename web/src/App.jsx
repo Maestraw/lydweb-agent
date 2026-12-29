@@ -11,7 +11,7 @@ import RemindIcon from '@mui/icons-material/NotificationsActiveOutlined';
 import NoticeIcon from '@mui/icons-material/CampaignOutlined';
 import ReportIcon from '@mui/icons-material/BarChartOutlined';
 import { Typography } from './components/text.jsx';
-import { api, session, visit, server, useServer, useLoad } from './api.js';
+import { api, session, visit, server, place, useServer, useLoad } from './api.js';
 import { inApp } from './phone.js';
 import { Ctx } from './ctx.js';
 import { Loading } from './components/kit.jsx';
@@ -30,7 +30,7 @@ import Reports from './pages/Reports.jsx';
 import Admin from './admin/Admin.jsx';
 
 /** On a device that uses the test server this is always there, also when nobody can sign in, so there is a way back. */
-const Test = () => (inApp && server === 'test' ? <Alert severity="warning" sx={{ borderRadius: 0 }} action={<Button color="inherit" onClick={() => useServer('live')}>Use live</Button>}>Test server. Nothing here is live.</Alert> : null);
+const Test = () => (inApp && server === 'test' ? <Alert severity="warning" sx={{ borderRadius: 0 }} action={<Button color="inherit" onClick={() => useServer('live')}>Use live</Button>}>Test server {place === 'cloud' ? 'in the cloud' : 'on your computer'}. Nothing here is live.</Alert> : null);
 export default () => <><Test /><Main /></>;
 function Main() {
   const [me, setMe] = useState(undefined), [failed, setFailed] = useState(null);
@@ -52,7 +52,7 @@ function Main() {
   const go = (k) => { location.hash = k; };
   return (
     <Ctx.Provider value={{ me: user, owner, shop, type, today: me.today, link: me.link, numbers: me.numbers ?? [], reload: refresh, go, chats }}>
-      <Frame sub={shop.name} user={user.name} role={user.visiting ? 'In their account' : owner ? 'Owner' : 'Staff'} pages={pages} at={key} go={go} dot={unread ? 'chats' : null} onOut={leave}>{user.visiting && <Alert severity="info" sx={{ mb: 2 }} action={<Button onClick={back}>Back to Lydweb</Button>}>You are in the account of {shop.name}. What you do here is real, and is written in their history.</Alert>}<Page key={key} arg={arg} /></Frame>
+      <Frame sub={shop.name} user={user.name} role={user.visiting ? 'In their account' : owner ? 'Owner' : 'Staff'} pages={pages} at={key} go={go} dot={unread ? 'chats' : null} onOut={leave}>{user.visiting && <Alert severity="info" sx={{ mb: 2 }} action={<Button onClick={back}>Back to Lydweb</Button>}>You are in the account of {shop.name}. {server === 'live' && 'What you do here is real, and is written in their history.'}</Alert>}<Page key={key} arg={arg} /></Frame>
     </Ctx.Provider>
   );
 }

@@ -123,8 +123,11 @@ gcloud compute instances add-metadata lydweb-connector --zone us-central1-a --me
 gcloud compute instances reset lydweb-connector --zone us-central1-a
 ```
 
-The Android app uses the live server. The admin can switch one device to the test server and back under Settings; the test server is
-`npm start` on the computer it is plugged into (`adb reverse tcp:5031 tcp:5031`).
+The Android app uses the live server. The admin can switch one device to the test server and back under Settings.
+There are two test servers, and the app takes the first that answers: `npm start` on the computer it is plugged into
+(`adb reverse tcp:5031 tcp:5031`), otherwise the one in the cloud. That one is the same program as `agentTest` and `agentTestAnswer`
+(which needs `run.invoker` too), with the database `lydweb-test`, accounts of its own, and the program `connector-test` on the machine.
+Its admin is made with `DATABASE=lydweb-test` before `server/admin.js`.
 
 ## Good to know
 
