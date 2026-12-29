@@ -25,5 +25,5 @@ export async function business(type = 'laundry', extra = {}) {
   const call = person(session), me = await call('GET', '/me');
   return { call, session, id: me.user.shop, me, login };
 }
-export const online = (id) => fs.collection('agentLinks').doc(id).set({ shop: id, state: 'on', wanted: false }, { merge: true });
+export const online = (id) => fs.collection('agentLinks').doc(id).set({ shop: id, state: 'on', wanted: false, created: 1 }, { merge: true });
 export const until = async (fn, ms = 8000) => { for (const end = Date.now() + ms; ;) { const v = await fn(); if (v) return v; assert.ok(Date.now() < end, 'it took too long'); await new Promise((r) => setTimeout(r, 40)); } };

@@ -55,7 +55,7 @@ export default function App() {
     </Box>
   );
   return (
-    <Ctx.Provider value={{ me: user, owner, shop, type, today: me.today, link: me.link, reload: refresh, go, chats }}>
+    <Ctx.Provider value={{ me: user, owner, shop, type, today: me.today, link: me.link, numbers: me.numbers ?? [], reload: refresh, go, chats }}>
       <Box sx={{ display: 'flex', minHeight: '100vh' }}>
         {phone ? <Drawer open={open} onClose={() => setOpen(false)}>{side}</Drawer> : <Box sx={{ position: 'sticky', top: 0, height: '100vh', flex: 'none' }}>{side}</Box>}
         <Box component="main" sx={{ flex: 1, minWidth: 0, p: { xs: 2, md: 4 }, maxWidth: 1240 }}>

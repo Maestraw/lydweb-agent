@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Box, Paper, TextField, Button, IconButton, ListItemButton, Divider, Alert, Badge, useMediaQuery } from '@mui/material';
+import { Box, Paper, TextField, Button, IconButton, ListItemButton, Divider, Alert, Badge, MenuItem, useMediaQuery } from '@mui/material';
 import SendIcon from '@mui/icons-material/Send';
 import BackIcon from '@mui/icons-material/ArrowBack';
 import { Typography } from '../components/text.jsx';
@@ -8,6 +8,8 @@ import { api, useLoad, ago, newKey } from '../api.js';
 import { useApp } from '../ctx.js';
 import { C } from '../theme.js';
 
+/** Which of the business's numbers a chat is on. Empty when there is only one. */
+const viaOf = (numbers, c) => { if (numbers.length < 2) return ''; const n = numbers.find((x) => x.id === c.link); return n ? n.name || n.phone : ''; };
 const WHO = { agent: 'Agent', person: 'Your team', shop: 'Sent by the portal' };
 export function Bubble({ m }) {
   const theirs = m.who === 'customer';
@@ -20,7 +22,7 @@ export function Bubble({ m }) {
   );
 }
 function Chat({ id, onBack }) {
-  const q = useLoad(`/chats/${id}`, 3000), { chats } = useApp(), toast = useToast(), [text, setText] = useState(''), [busy, setBusy] = useState(false), end = useRef(null), key = useRef(newKey());
+  const q = useLoad(`/chats/${id}`, 3000), { chats, numbers } = useApp(), toast = useToast(), [text, setText] = useState(''), [busy, setBusy] = useState(false), end = useRef(null), key = useRef(newKey());
   const c = q.data, n = c?.messages.length;
   useEffect(() => { const b = end.current; if (b) b.scrollTop = b.scrollHeight; }, [n, id]);
   useEffect(() => { if (c?.unread) api(`/chats/${id}/read`, {}).then(chats.reload).catch(() => {}); }, [id, c?.unread]); // eslint-disable-line
@@ -34,7 +36,7 @@ function Chat({ id, onBack }) {
       <Box sx={{ p: 1.5, display: 'flex', alignItems: 'center', gap: 1, borderBottom: `1px solid ${C.line}`, flexWrap: 'wrap' }}>
         {onBack && <IconButton onClick={onBack} aria-label="Back"><BackIcon /></IconButton>}
         <Box sx={{ flex: 1, minWidth: 140 }}><Typography fontWeight={700}>{c.name || c.phone || 'Unknown'}</Typography>
-          <Typography variant="body2" color="text.secondary">{c.personal ? 'Private: the agent keeps out and nothing new is kept' : c.stopped ? 'Asked for no more messages' : c.paused ? 'You answer here' : c.busy ? 'The agent is writing…' : 'The agent answers'}{c.name && c.phone ? ` · ${c.phone}` : ''}</Typography></Box>
+          <Typography variant="body2" color="text.secondary">{c.personal ? 'Private: the agent keeps out and nothing new is kept' : c.stopped ? 'Asked for no more messages' : c.paused ? 'You answer here' : c.busy ? 'The agent is writing…' : 'The agent answers'}{c.name && c.phone ? ` · ${c.phone}` : ''}{viaOf(numbers, c) && ` · on ${viaOf(numbers, c)}`}</Typography></Box>
         {!c.personal && !c.paused && <Button size="small" disabled={busy} onClick={() => act(() => api(`/chats/${id}/hand`, { to: 'private' }))}>It is private</Button>}
         <Button size="small" variant="outlined" disabled={busy} onClick={() => act(() => api(`/chats/${id}/hand`, { to: mine ? 'agent' : 'me' }))}>{mine ? 'Give back to the agent' : 'I will answer'}</Button>
       </Box>
@@ -48,20 +50,22 @@ function Chat({ id, onBack }) {
   );
 }
 export default function Chats({ arg }) {
-  const { chats, go } = useApp(), small = useMediaQuery('(max-width:900px)'), [find, setFind] = useState('');
+  const { chats, go, numbers } = useApp(), [on, setOn] = useState(''), small = useMediaQuery('(max-width:900px)'), [find, setFind] = useState('');
   if (small && arg) return <Chat key={arg} id={arg} onBack={() => go('chats')} />;
   const s = find.trim().toLowerCase();
   return (
     <>
       <PageHeader title="Chats" />
-      <Show q={chats}>{(all) => { const list = all.filter((c) => !s || `${c.name} ${c.phone}`.toLowerCase().includes(s)); return (
+      <Show q={chats}>{(all) => { const list = all.filter((c) => (!on || c.link === on) && (!s || `${c.name} ${c.phone}`.toLowerCase().includes(s))); return (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '340px 1fr' }, gap: 2 }}>
           <Box>
             <TextField placeholder="Find a name or number" value={find} onChange={(e) => setFind(e.target.value)} sx={{ mb: 1.5, bgcolor: '#fff' }} />
-            <Paper sx={{ maxHeight: { md: 'calc(100vh - 205px)' }, overflowY: 'auto' }}>{list.length === 0 ? <Empty>{all.length ? 'Nobody by that name.' : 'No chats yet. They show here as soon as customers write.'}</Empty> : list.map((c, i) => (
+            {numbers.length > 1 && <TextField select label="Number" value={on} onChange={(e) => setOn(e.target.value)} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }} sx={{ mb: 1.5, bgcolor: '#fff' }}><MenuItem value="">All numbers</MenuItem>{numbers.map((n) => <MenuItem key={n.id} value={n.id}>{n.name || n.phone || 'New number'}</MenuItem>)}</TextField>}
+            <Paper sx={{ maxHeight: { md: 'calc(100vh - 205px)' }, overflowY: 'auto' }}>{list.length === 0 ? <Empty>{all.length ? 'Nobody here.' : 'No chats yet. They show here as soon as customers write.'}</Empty> : list.map((c, i) => (
               <Box key={c.id}>{i > 0 && <Divider />}<ListItemButton selected={c.id === arg} onClick={() => go(`chats/${c.id}`)} sx={{ display: 'block', py: 1.25 }}>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}><Typography fontWeight={c.unread ? 700 : 500} sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name || c.phone || 'Unknown'}</Typography><Typography variant="body2" color="text.secondary" sx={{ flex: 'none' }}>{ago(c.last)}</Typography></Box>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2, alignItems: 'center' }}><Typography variant="body2" color="text.secondary" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.preview}</Typography><Badge badgeContent={c.unread} color="success" sx={{ mr: 1 }} /></Box>
+                {viaOf(numbers, c) && <Typography fontSize={13} color="text.secondary">{viaOf(numbers, c)}</Typography>}
                 {c.needs ? <Tone tone="warn" sx={{ fontSize: 13 }}>Needs you</Tone> : c.paused ? <Tone tone="info" sx={{ fontSize: 13 }}>You answer</Tone> : c.personal ? <Tone sx={{ fontSize: 13 }}>Private</Tone> : null}
               </ListItemButton></Box>))}</Paper>
           </Box>

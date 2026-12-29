@@ -11,7 +11,7 @@ export const TOOLS = {
   ask_team: {
     description: 'Hands this chat to a person of the business. Use it for complaints, lost or damaged things, refunds, discounts, anything you do not know, anything about money already paid, or when they ask for a person.',
     parameters: { reason: str('In a few words, what the customer needs') }, required: ['reason'],
-    run: async (x, a) => { x.set({ needs: text(a.reason, 200) || 'Asked for a person', needsAt: Date.now(), pausedUntil: Date.now() + x.pauseMs }); return 'Handed over. Tell them somebody from the team will reply here. Do not promise a time.'; },
+    run: async (x, a) => { x.set({ needs: text(a.reason, 200) || 'Asked for a person', needsAt: Date.now(), pausedUntil: Date.now() + x.pauseMs }); const who = x.shop.alertName || 'somebody from the team', call = x.shop.alertShare && x.shop.alert; return `Handed over. Tell them ${who} will reply here.${call ? ` If it is urgent they can call ${who} on ${x.shop.alert}: give them that number.` : ''} Do not promise a time.`; },
   },
   not_for_us: {
     description: 'Use when this is clearly a private chat with the owner (family, friends), an advert, or an automatic message from another company. Nothing is sent.',

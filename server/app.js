@@ -4,9 +4,10 @@ import { TYPES } from './types.js';
 import { CONFIG } from './config.js';
 import { createAuth } from './auth.js';
 import { createBook } from './book.js';
-import { shopRef, chatRef, waitingRef, receive, personWrote } from './queue.js';
+import { shopRef, chatRef, waitingRef, receive, personWrote, numbers, sendFrom, dropWaiting, alertFrom, out } from './queue.js';
 import { answer, used } from './answer.js';
-import { extract } from './extract.js';
+import { extract, page } from './extract.js';
+import { suggest } from './facebook.js';
 import { newId, phone, cents, fail, problem, text, digits, today } from './util.js';
 
 const OWNER = ['owner'], ANY = ['owner', 'staff'];
@@ -56,7 +57,7 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   open('post', '/setup', async (req) => {
     slow(from(req), 10); slow('all', 100);
     const b = req.body ?? {}, type = typeOf(b.type), id = newId();
-    const shop = { type, ...row(b, type), items: items(b.items, type), agent: text(b.agent, 40) || 'the assistant', on: false, alert: phone(b.alert), pauseHours: CONFIG.PAUSE_HOURS, limit: CONFIG.FREE_REPLIES, created: Date.now() };
+    const shop = { type, ...row(b, type), items: items(b.items, type), agent: text(b.agent, 40) || 'the assistant', on: false, alert: phone(b.alert), alertName: text(b.alertName, 40), alertShare: Boolean(b.alertShare), pauseHours: CONFIG.PAUSE_HOURS, limit: CONFIG.FREE_REPLIES, created: Date.now() };
     const user = await people.add({ login: b.login, password: b.password, name: b.person, shop: id, role: 'owner' });
     try { await shopRef(fs, id).create(shop); } catch (e) { await people.remove(user); throw e; }
     return { session: await people.signIn(b.login, b.password) };
@@ -64,32 +65,46 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   open('post', '/login', async (req) => { slow(`login ${from(req)}`, 60); return { session: await people.signIn(req.body?.login, req.body?.password) }; });
   // Reading a website or flyer is open to somebody who is setting up, so it is counted.
   open('post', '/extract', async (req) => { const u = await people.who(req.headers.authorization); slow(`read ${u?.id ?? from(req)}`, u ? 20 : 6); if (!u) slow('read all', 60); return extract(model, req.body ?? {}); });
+  open('get', '/facebook', async (req) => { const q = text(req.query.q, 500), link = /\.com/i.test(q); slow(`${link ? 'link' : 'find'} ${from(req)}`, link ? 20 : 300); if (link) slow('link all', 100); return suggest(q, req.query.kind, page); });
   const view = (s) => ({ ...s, items: (s.items ?? []).map((i) => ({ ...i, price: i.price == null ? '' : String(i.price / 100) })) });
-  route('get', '/me', ANY, async (q) => ({ user: q.user, shop: view(q.shop), type: publicTypes[q.shop.type], today: today(), link: (await links.doc(q.shopId).get()).data()?.state ?? 'off' }));
+  /** How the numbers are together: on when any of them works. */
+  const linked = (all) => ({ link: ['on', 'away', 'scan', 'starting'].find((s) => all.some((l) => l.state === s)) ?? 'off', numbers: all.map((l) => ({ id: l.id, name: l.name ?? '', phone: l.phone ?? '', state: l.state ?? 'off' })) });
+  route('get', '/me', ANY, async (q) => ({ user: q.user, shop: view(q.shop), type: publicTypes[q.shop.type], today: today(), ...linked(await numbers(fs, q.shopId)) }));
   route('put', '/shop', OWNER, async (q) => {
     const b = q.body, set = {};
     if (b.name !== undefined) Object.assign(set, row(b, q.shop.type));
     if (b.items) set.items = items(b.items, q.shop.type);
     if (b.agent !== undefined) set.agent = text(b.agent, 40) || 'the assistant';
-    if (b.alert !== undefined) set.alert = phone(b.alert);
+    if (b.alert !== undefined) {
+      Object.assign(set, { alert: phone(b.alert), alertName: text(b.alertName, 40), alertShare: Boolean(b.alertShare) });
+      if (set.alertName && !set.alert) fail(400, `Enter the WhatsApp number of ${set.alertName}.`);
+      const own = await numbers(fs, q.shopId); if (set.alert && own.length && own.every((l) => l.phone === set.alert)) fail(400, 'That is the WhatsApp number of the business itself. Use another phone, or nobody hears it ring.');
+    }
     if (b.pauseHours !== undefined) set.pauseHours = Math.min(168, Math.max(1, Number(b.pauseHours) || CONFIG.PAUSE_HOURS));
     if (b.on !== undefined) set.on = Boolean(b.on);
     if (b.texts) set.texts = Object.fromEntries([...q.book.type.jobs.stages.filter((s) => s.tell).map((s) => s.key), ...(q.book.type.reminder ? ['reminder'] : [])].filter((k) => text(b.texts[k], 600)).map((k) => [k, text(b.texts[k], 600)]));
     await shopRef(fs, q.shopId).update(set);
     q.book.log(q.user.name, b.on !== undefined ? `Switched the agent ${b.on ? 'on' : 'off'}` : 'Changed the setup');
   });
+  /** So the owner can see that the message arrives. */
+  route('post', '/handover/test', OWNER, async (q) => {
+    slow(`handover ${q.shopId}`, 10);
+    if (!q.shop.alert) fail(400, 'Save a name and number first.');
+    const from = await alertFrom(fs, q.shopId, q.shop.alert); if (from.why) fail(400, from.why);
+    await fs.runTransaction(async (t) => out(fs, t, q.shopId, { id: `t-${newId()}`, chat: null, to: `${digits(q.shop.alert)}@s.whatsapp.net`, text: `Hi ${q.shop.alertName || 'there'}, this is a test from ${q.shop.name}. You get a message like this when a customer wants to speak to a person.`, link: from.link }));
+  });
   route('get', '/home', ANY, async (q) => {
     const ref = shopRef(fs, q.shopId), chats = ref.collection('chats'), dayStart = Date.parse(`${today()}T00:00:00+02:00`), n = async (x) => (await x.count().get()).data().count;
     const [needs, chatsToday, openJobs, all, over, soon, replies, paid, link] = await Promise.all([
       chats.where('needsAt', '>', 0).orderBy('needsAt', 'desc').limit(30).get(), chats.where('last', '>=', dayStart).select('test').limit(1000).get().then((r) => r.docs.filter((d) => !d.data().test).length), n(ref.collection('jobs').where('open', '==', true)), n(ref.collection('customers')),
-      q.book.type.members ? n(ref.collection('customers').where('paidUntil', '<', today())) : 0, q.book.type.members ? q.book.customers({ filter: 'soon' }).then((r) => r.length) : 0, used(fs, q.shopId, true), ref.collection('payments').where('day', '==', today()).get(), links.doc(q.shopId).get(),
+      q.book.type.members ? n(ref.collection('customers').where('paidUntil', '<', today())) : 0, q.book.type.members ? q.book.customers({ filter: 'soon' }).then((r) => r.length) : 0, used(fs, q.shopId, true), ref.collection('payments').where('day', '==', today()).get(), numbers(fs, q.shopId),
     ]);
-    return { link: link.data()?.state ?? 'off', on: q.shop.on, needs: needs.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.needs && !c.test).map((c) => ({ id: c.id, name: c.name, phone: c.phone, needs: c.needs, at: c.needsAt })), chatsToday, openJobs, customers: all, over, soon, replies, limit: q.shop.limit, paid: paid.docs.reduce((a, d) => a + d.data().amount, 0) };
+    return { ...linked(link), on: q.shop.on, needs: needs.docs.map((d) => ({ id: d.id, ...d.data() })).filter((c) => c.needs && !c.test).map((c) => ({ id: c.id, name: c.name, phone: c.phone, needs: c.needs, at: c.needsAt })), chatsToday, openJobs, customers: all, over, soon, replies, limit: q.shop.limit, paid: paid.docs.reduce((a, d) => a + d.data().amount, 0) };
   });
   route('get', '/log', OWNER, async (q) => (await shopRef(fs, q.shopId).collection('log').orderBy('at', 'desc').limit(100).get()).docs.map((d) => ({ id: d.id, ...d.data() })));
 
   // ---------- chats ----------
-  const brief = (id, c) => ({ id, name: c.name || '', phone: c.phone || '', preview: c.preview, lastWho: c.lastWho, last: c.last, unread: c.unread ?? 0, needs: c.needs || null, paused: (c.pausedUntil ?? 0) > Date.now(), pausedUntil: c.pausedUntil ?? 0, personal: !!c.personal, stopped: !!c.stopped });
+  const brief = (id, c) => ({ id, name: c.name || '', phone: c.phone || '', preview: c.preview, lastWho: c.lastWho, last: c.last, unread: c.unread ?? 0, needs: c.needs || null, paused: (c.pausedUntil ?? 0) > Date.now(), pausedUntil: c.pausedUntil ?? 0, personal: !!c.personal, stopped: !!c.stopped, link: c.link ?? null });
   route('get', '/chats', ANY, async (q) => (await shopRef(fs, q.shopId).collection('chats').orderBy('last', 'desc').limit(150).get()).docs.filter((d) => !d.data().test).map((d) => brief(d.id, d.data())));
   const chatId = (q) => (/^[\w-]{1,80}$/.test(q.params.id) ? q.params.id : fail(404, 'Not found'));
   route('get', '/chats/:id', ANY, async (q) => {
@@ -101,8 +116,8 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   route('post', '/chats/:id/send', ANY, async (q) => {
     const words = text(q.body.text, 4000) || fail(400, 'Write a message first.'), c = await chatRef(fs, q.shopId, chatId(q)).get();
     if (!c.exists) fail(404, 'Not found');
-    if ((await links.doc(q.shopId).get()).data()?.state !== 'on') fail(400, 'WhatsApp is not linked, so nothing can be sent. Link it under Agent.');
-    await personWrote(fs, q.shopId, c.id, { id: /^[\w-]{8,60}$/.test(q.body.key ?? '') ? q.body.key : undefined, text: words, by: q.user.name, hours: q.shop.pauseHours });
+    const from = await sendFrom(fs, q.shopId, c.data().link); if (from.why) fail(400, from.why === 'WhatsApp is not linked' ? 'WhatsApp is not linked, so nothing can be sent. Link it under Agent.' : 'That WhatsApp number is connecting again. Try once more in a minute.');
+    await personWrote(fs, q.shopId, c.id, { id: /^[\w-]{8,60}$/.test(q.body.key ?? '') ? q.body.key : undefined, text: words, by: q.user.name, hours: q.shop.pauseHours, link: from.link });
   });
   route('post', '/chats/:id/hand', ANY, async (q) => {
     const ref = chatRef(fs, q.shopId, chatId(q)), to = q.body.to;
@@ -128,15 +143,28 @@ export function createApp({ fs, auth, model, webKey = () => 'emulator', pages = 
   });
 
   // ---------- WhatsApp ----------
-  route('get', '/link', OWNER, async (q) => { const l = (await links.doc(q.shopId).get()).data() ?? {}; return { state: l.state ?? 'off', wanted: !!l.wanted, phone: l.phone ?? null, qr: l.state === 'scan' ? l.qr ?? null : null, code: l.state === 'scan' ? l.code ?? null : null, error: l.error ?? null }; });
-  route('post', '/link', OWNER, async (q) => {
+  // A business can link several numbers. The document of each says what is wanted; the connector does it and writes back how it is.
+  const linkId = async (q) => { const d = await links.doc(chatId(q)).get(); return d.data()?.shop === q.shopId && !d.data().remove ? d.id : fail(404, 'Not found'); };
+  // With a number, WhatsApp gives a code to type in: for owners who only have the one phone.
+  const start = (b) => ({ wanted: true, forget: false, state: 'starting', codeFor: b.phone ? digits(phone(b.phone)) : null, qr: null, code: null, error: null, asked: Date.now() });
+  route('get', '/links', OWNER, async (q) => ({ most: q.shop.numbers ?? CONFIG.NUMBERS, list: (await numbers(fs, q.shopId)).map((l) => ({ id: l.id, name: l.name ?? '', state: l.state ?? 'off', phone: l.phone ?? null, qr: l.state === 'scan' ? l.qr ?? null : null, code: l.state === 'scan' ? l.code ?? null : null, error: l.error ?? null })) }));
+  route('post', '/links', OWNER, async (q) => {
     slow(`link ${q.shopId}`, 30);
-    // With a number, WhatsApp gives a code to type in: for owners who only have the one phone.
-    const codeFor = q.body.phone ? digits(phone(q.body.phone)) : null;
-    await links.doc(q.shopId).set({ shop: q.shopId, wanted: true, forget: false, state: 'starting', codeFor, qr: null, code: null, error: null, asked: Date.now() }, { merge: true });
-    q.book.log(q.user.name, 'Started linking WhatsApp');
+    const all = await numbers(fs, q.shopId), most = q.shop.numbers ?? CONFIG.NUMBERS, name = text(q.body.name, 40), set = { shop: q.shopId, name, created: Date.now(), ...start(q.body) };
+    if (all.length >= most) fail(400, `A business can link ${most} numbers here.`);
+    const id = (await links.doc(q.shopId).get()).exists ? `${q.shopId}-${newId().slice(-8)}` : q.shopId;
+    await links.doc(id).create(set);
+    q.book.log(q.user.name, `Started linking WhatsApp${name ? `: ${name}` : ''}`);
+    return { id };
   });
-  route('delete', '/link', OWNER, async (q) => { await links.doc(q.shopId).set({ shop: q.shopId, wanted: false, forget: true, qr: null, code: null, asked: Date.now() }, { merge: true }); q.book.log(q.user.name, 'Unlinked WhatsApp'); });
+  route('post', '/links/:id', OWNER, async (q) => { slow(`link ${q.shopId}`, 30); await links.doc(await linkId(q)).update(start(q.body)); q.book.log(q.user.name, 'Started linking WhatsApp again'); });
+  route('put', '/links/:id', OWNER, async (q) => { await links.doc(await linkId(q)).update({ ...(q.body.name !== undefined && { name: text(q.body.name, 40) }), ...(q.body.main && { main: Date.now() }) }); });
+  route('delete', '/links/:id', OWNER, async (q) => {
+    const id = await linkId(q), l = (await links.doc(id).get()).data();
+    await links.doc(id).update({ wanted: false, forget: true, remove: true, qr: null, code: null, asked: Date.now() });
+    await dropWaiting(fs, q.shopId, id);
+    q.book.log(q.user.name, `Unlinked WhatsApp${l.phone ? ` ${l.phone}` : ''}`);
+  });
 
   // ---------- customers and work ----------
   route('get', '/customers', ANY, (q) => q.book.customers({ q: String(q.query.q ?? ''), filter: String(q.query.filter ?? '') }));

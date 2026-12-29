@@ -7,8 +7,7 @@ import { useApp } from '../ctx.js';
 
 function Messages() {
   const { shop, type, reload } = useApp(), all = [...type.jobs.stages.filter((s) => s.tell).map((s) => [s.key, `When it is ${s.label.toLowerCase()}`, s.tell]), ...(type.reminder ? [['reminder', 'Membership reminder', type.reminder]] : [])];
-  return <Paper sx={{ p: { xs: 2, sm: 3 } }}><Form initial={{ alert: shop.alert ?? '', pauseHours: String(shop.pauseHours), texts: Object.fromEntries(all.map(([k, , t]) => [k, shop.texts?.[k] ?? t])) }} save={(f) => api('/shop', f, 'PUT')} onDone={reload}>{(f, set) => <>
-    <TextField label="Your own WhatsApp number, for alerts" value={f.alert} onChange={set('alert')} placeholder="077…" helperText="When the agent needs a person, you get a WhatsApp message here. It must be another number than the one of the business." />
+  return <Paper sx={{ p: { xs: 2, sm: 3 } }}><Form initial={{ pauseHours: String(shop.pauseHours), texts: Object.fromEntries(all.map(([k, , t]) => [k, shop.texts?.[k] ?? t])) }} save={(f) => api('/shop', f, 'PUT')} onDone={reload}>{(f, set) => <>
     <TextField label="Hours the agent keeps quiet after you wrote in a chat" value={f.pauseHours} onChange={set('pauseHours')} />
     <Typography fontWeight={600}>Messages to customers</Typography><Typography variant="body2" color="text.secondary">The words in {'{ }'} are filled in for each customer.</Typography>
     {all.map(([k, label]) => <TextField key={k} label={label} value={f.texts[k]} onChange={(e) => set('texts')({ ...f.texts, [k]: e.target.value })} multiline />)}</>}</Form></Paper>;

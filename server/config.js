@@ -11,5 +11,6 @@ export const CONFIG = {
   FREE_REPLIES: num('FREE_REPLIES', 500), // agent replies a month for a new business
   PAUSE_HOURS: num('PAUSE_HOURS', 4), // the agent keeps quiet this long after a person wrote in a chat
   STALE_HOURS: num('STALE_HOURS', 12), // older messages, found when WhatsApp was away, are shown but not answered
+  NUMBERS: num('NUMBERS', 5), // most WhatsApp numbers for one business
   MAX_TEXT: num('MAX_TEXT', 4000),
 };

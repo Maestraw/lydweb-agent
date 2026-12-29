@@ -76,3 +76,14 @@ test('trying it out in the portal sends nothing', async () => {
   const b = await business('gym'); const r = await b.call('POST', '/try', { text: 'when does my membership end', fresh: true });
   assert.match(r.messages.at(-1).text, /No membership is recorded/); assert.equal((await fs.collection('agentShops').doc(b.id).collection('outbox').get()).size, 0); assert.equal((await b.call('GET', '/chats')).length, 0);
 });
+
+test('a customer who wants a person: the one who takes over is told, and the customer hears the name', async () => {
+  const b = await ready('laundry'), boss = tel(), c = tel(), outbox = async () => (await fs.collection('agentShops').doc(b.id).collection('outbox').get()).docs.map((d) => d.data()), to = (p) => `${p.slice(1)}@s.whatsapp.net`;
+  await b.call('POST', '/handover/test', {}, 400); await b.call('PUT', '/shop', { alert: '', alertName: 'Tariro' }, 400); await b.call('PUT', '/shop', { alert: boss.replace('+263', '0'), alertName: 'Tariro', alertShare: false });
+  let r = await ask(b.id, c, 'I want to speak to a person'); assert.match(r.last.text, /Tariro will reply here/); assert.ok(!r.last.text.includes(boss)); assert.ok(r.chat.pausedUntil > Date.now());
+  let told = (await outbox()).filter((m) => m.to === to(boss)); assert.equal(told.length, 1); assert.ok(told[0].text.includes(c)); assert.match(told[0].text, /They wrote: "I want to speak to a person"/); assert.ok(told[0].text.includes(`https://wa.me/${c.slice(1)}`));
+  await b.call('PUT', '/shop', { alert: boss, alertName: 'Tariro', alertShare: true }); r = await ask(b.id, tel(), 'I want to speak to a person'); assert.ok(r.last.text.includes(boss), 'the number is given when the owner allows it');
+  // The number of the business cannot call itself; with a second number it goes out from that one.
+  await fs.collection('agentLinks').doc(b.id).update({ phone: boss }); await b.call('PUT', '/shop', { alert: boss, alertName: 'Tariro' }, 400); await b.call('POST', '/handover/test', {}, 400);
+  await fs.collection('agentLinks').doc(`${b.id}-two`).set({ shop: b.id, state: 'on', wanted: false, phone: tel(), created: 2 }); await b.call('POST', '/handover/test', {}); assert.equal((await outbox()).find((m) => /this is a test/.test(m.text)).link, `${b.id}-two`);
+});

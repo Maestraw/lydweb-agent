@@ -48,12 +48,16 @@ customer's WhatsApp ⇄ connector ⇄ Firestore ⇄ Cloud Functions ⇄ Gemini
 **Many messages at once.** Every message is saved before anybody thinks about it (`server/queue.js`). One server at a time
 works on a chat, and different chats never wait for each other: 80 chats a server, up to 25 servers. An answer and the note
 that it was answered are saved together, so nothing is answered twice, and what a crashed server left is found by the sweep.
-Several connectors share the links; when one stops, the others take over. Each holds up to 150 (`MOST_LINKS`), a number not
+A business can link several numbers (`NUMBERS`, 5): each has its own document in `agentLinks`. A customer has one chat whichever number
+they write to, answered from the number of their last message. Several connectors share the links; when one stops, the others take over. Each holds up to 150 (`MOST_LINKS`), a number not
 yet tested with that many real WhatsApps. Limits are in `server/config.js`.
 
 **What the agent may say.** Only what the owner wrote and what its tools answer (`server/tools.js`). The tools only look up the
 person who is writing. An amount that is written nowhere is never sent: the team is asked instead. It keeps quiet in private
 chats, after somebody of the business wrote, and when it is switched off. Asked if it is a robot, it says so.
+
+**Handing over.** Under Agent, Handover, the owner sets who takes over (`alert`, `alertName`). When a customer wants a person, that one gets
+a WhatsApp message from another number than their own, and the customer hears the name; the number only when `alertShare` is on.
 
 **Privacy.** Only the functions and the connector can read Firestore. The WhatsApp links are stored encrypted, with a key that is
 not in Firestore (`SESSION_KEY`; losing it means every business scans again). What customers write goes to Google's Gemini.
@@ -80,4 +84,7 @@ It needs `JAVA_HOME` (Java 21, Android Studio's `jbr` works) and `ANDROID_HOME`.
 - Linking uses WhatsApp Web through [Baileys](https://github.com/WhiskeySockets/Baileys), not WhatsApp's official service.
   WhatsApp can block a number that uses it. The agent only answers, and at a normal pace, but the risk is there.
 - Not in it yet: pictures and voice notes (the agent asks people to type), sending gym reminders by itself, paying online,
-  more than one WhatsApp number for a business, taking payment for Lydweb Agent itself, closing an account.
+  taking payment for Lydweb Agent itself, closing an account.
+
+## Finding a shop's Facebook page
+`server/places.json.gz` lists Zimbabwean businesses with a Facebook page, from [Overture Maps](https://overturemaps.org) places (open data, CDLA-Permissive-2.0). `tools/places.py` makes a newer one. A page is read once, when its owner picks it, and only what Facebook shows without signing in. If Facebook refuses (possible from Google's servers: try it after deploying), the setup gets the name and address from the list.

@@ -1,7 +1,7 @@
 // Answers one chat. Called when a message arrives (the Firestore trigger) and by the sweep for anything left behind.
 import { CONFIG } from './config.js';
 import { newId, sha } from './util.js';
-import { chatRef, shopRef, waitingRef, out } from './queue.js';
+import { chatRef, shopRef, waitingRef, out, alert, alertFrom } from './queue.js';
 import { think } from './brain.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -59,6 +59,7 @@ async function work({ fs, model }, shopId, chatId) {
       // What still needs an answer goes last: it may have come in while the answer before it was being written, and would
       // otherwise look answered. What came after `seq` is for the next round.
       const messages = [...read.filter((m) => !fresh(m)), ...read.filter((m) => fresh(m) && m.seq <= seq)];
+      const via = messages.findLast((m) => m.who === 'customer' && m.link)?.link ?? c.link; // the number they wrote to
       const now = Date.now(), hour = new Date(now).toISOString().slice(0, 13), inHour = c.hour === hour ? c.hourN ?? 0 : 0;
       const quiet = async (extra = {}) => settle(seq, () => extra);
       let state;
@@ -66,7 +67,9 @@ async function work({ fs, model }, shopId, chatId) {
       else if (inHour >= CONFIG.CHAT_PER_HOUR) state = await quiet({ needs: 'Very many messages in an hour. The agent stopped in case it is another robot.', needsAt: now });
       else if (!c.test && await used(fs, shopId) >= (shop.limit ?? CONFIG.FREE_REPLIES)) state = await quiet({ needs: 'The agent has used all its replies for this month.', needsAt: now });
       else {
-        const r = await think({ fs, model, shopId, shop, chatId, chat: c, messages, seq });
+        const wroteTo = via && (await fs.collection('agentLinks').doc(via).get()).data()?.name;
+        const r = await think({ fs, model, shopId, shop, wroteTo, chatId, chat: c, messages, seq });
+        const tell = r.chat.needs && shop.alert && !c.test ? (await alertFrom(fs, shopId, shop.alert, via)).link : null;
         state = await settle(seq, (t, cur) => {
           // Somebody of the business wrote or took over while the agent was thinking: keep out of it.
           if ((cur.pausedUntil ?? 0) > Date.now()) return {};
@@ -75,12 +78,12 @@ async function work({ fs, model }, shopId, chatId) {
             const id = `a${seq}-${sha(`${shopId}${chatId}`).slice(0, 10)}`;
             t.set(chat.collection('messages').doc(id), { who: 'agent', text: r.reply, kind: 'text', at, state: c.test ? 'sent' : 'waiting' });
             if (!c.test) {
-              out(fs, t, shopId, { id, chat: chatId, to: c.jid, text: r.reply });
+              out(fs, t, shopId, { id, chat: chatId, to: c.jid, text: r.reply, link: via });
               t.set(shopRef(fs, shopId).collection('usage').doc(`${month()}-${Math.floor(Math.random() * SHARDS)}`), { n: fs.add(1) }, { merge: true });
             }
             Object.assign(extra, { last: at, preview: r.reply.slice(0, 140), lastWho: 'agent', hour, hourN: inHour + 1, ...(!r.chat.needs && { unread: 0 }) });
           }
-          if (r.chat.needs && shop.alert && !c.test) out(fs, t, shopId, { id: `n${seq}-${chatId}`, chat: null, to: `${shop.alert.replace(/\D/g, '')}@s.whatsapp.net`, text: `${c.name || c.phone || 'A customer'} needs you: ${r.chat.needs}` });
+          if (tell) alert(fs, t, shopId, shop, { id: `n${seq}-${chatId}`, chat: { ...cur, ...r.chat, name: r.chat.name || cur.name }, needs: r.chat.needs, link: tell });
           return extra;
         });
         if (r.reply && state !== 'lost') result = 'answered';
@@ -92,11 +95,13 @@ async function work({ fs, model }, shopId, chatId) {
   } catch (e) {
     console.error('answer', shopId, chatId, e.message);
     // Give the chat back. The sweep tries again; after a few times a person is asked.
+    const s = (await shopRef(fs, shopId).get().catch(() => null))?.data(), from = s?.alert ? (await alertFrom(fs, shopId, s.alert).catch(() => ({}))).link : null;
     await fs.runTransaction(async (t) => {
       const [c, w] = await t.getAll(chat, waiting);
       if (c.data()?.lease !== me) return;
       const tries = (w.data()?.tries ?? 0) + 1, over = tries >= CONFIG.TRIES;
       t.update(chat, { lease: null, leaseUntil: 0, ...(over && { handled: c.data().seq, needs: 'The agent could not answer. Please reply yourself.', needsAt: Date.now() }) });
+      if (over && from && !c.data().test) alert(fs, t, shopId, s, { id: `f${c.data().seq}-${chatId}`, chat: c.data(), needs: 'The agent could not answer.', link: from });
       if (over) t.delete(waiting); else if (w.exists) t.update(waiting, { tries, at: Date.now(), failed: true });
     }).catch((x) => console.error('answer: giving back', x.message));
     return 'later';

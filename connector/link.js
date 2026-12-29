@@ -24,10 +24,10 @@ const number = (jid) => jid.replace(/[:@].*$/, '');
  * status(fields): saves how the link is. ended(why): the link is over and needs a new scan. codeFor: a phone number, when
  * the owner types a code instead of scanning. connect: makes the socket; the tests give a pretend one.
  */
-export function openLink({ fs, shop, locks, logger, status, ended, codeFor, linkedSince = 0, taken = async () => false, connect = makeWASocket, pace = [900, 1600] }) {
+export function openLink({ fs, shop, id: linkId = shop, locks, logger, status, ended, codeFor, linkedSince = 0, taken = async () => false, ours = () => false, connect = makeWASocket, pace = [900, 1600] }) {
   let sock, stopped = false, tries = 0, watching = null, timer = null, open = false;
-  const queue = new Map(), mine = new Set(), ready = session(fs, shop, locks, logger), since = Date.now();
-  const say = (f) => status(f).catch((e) => console.error(shop, 'status', e.message));
+  const queue = new Map(), mine = new Set(), ready = session(fs, linkId, locks, logger), since = Date.now();
+  const say = (f) => status(f).catch((e) => console.error(linkId, 'status', e.message));
 
   async function whoIs(key) {
     const jid = jidNormalizedUser(key.remoteJid);
@@ -40,11 +40,12 @@ export function openLink({ fs, shop, locks, logger, status, ended, codeFor, link
     const what = readMessage(m.message), at = Number(m.messageTimestamp) * 1000 || Date.now();
     if (!what || at < linkedAt - 60000) return; // from before the agent was linked: not its business
     const { jid, phone, chat } = await whoIs(key);
-    if (key.fromMe) { if (!mine.has(key.id)) await personWrote(fs, shop, chat, { id: key.id, text: what.text, by: 'on the phone', sent: true, jid, phone, known: true }); return; }
-    await receive(fs, shop, { chat, id: key.id, text: what.text, kind: what.kind, name: m.pushName, phone, jid, at });
+    if (phone && ours(phone)) return; // two numbers of one business writing to each other: the agent must not answer itself
+    if (key.fromMe) { if (!mine.has(key.id)) await personWrote(fs, shop, chat, { id: key.id, text: what.text, by: 'on the phone', sent: true, jid, phone, link: linkId, known: true }); return; }
+    await receive(fs, shop, { chat, id: key.id, text: what.text, kind: what.kind, name: m.pushName, phone, jid, at, link: linkId });
   }
   /** WhatsApp gives a message once, so it is tried until the records take it. */
-  async function save(m) { for (let i = 0; i < 8; i++) { try { await came(m); return; } catch (e) { console.error(shop, 'incoming', e.message); await sleep(500 * 2 ** i); } } console.error(shop, 'LOST a message'); }
+  async function save(m) { for (let i = 0; i < 8; i++) { try { await came(m); return; } catch (e) { console.error(linkId, 'incoming', e.message); await sleep(500 * 2 ** i); } } console.error(linkId, 'LOST a message'); }
   let linkedAt = since, fresh = false;
 
   // ---------- sending ----------
@@ -65,7 +66,7 @@ export function openLink({ fs, shop, locks, logger, status, ended, codeFor, link
           await sock.sendMessage(m.to, { text: m.text }, { messageId: m.waId });
           for (let i = 0; ; i++) { try { await sentResult(fs, shop, id, m.chat, 'sent'); break; } catch (e) { if (i > 3) throw e; await sleep(500 * (i + 1)); } }
         } catch (e) {
-          console.error(shop, 'sending', e.message);
+          console.error(linkId, 'sending', e.message);
           m.tries += 1;
           if (m.tries >= 4) await sentResult(fs, shop, id, m.chat, 'failed', 'WhatsApp did not take it').catch(() => {});
           else { queue.set(id, m); await sleep(1500 * m.tries); }
@@ -73,10 +74,10 @@ export function openLink({ fs, shop, locks, logger, status, ended, codeFor, link
       }
     } finally { working = false; }
   }
-  const watch = () => { watching ??= shopRef(fs, shop).collection('outbox').where('state', '==', 'waiting').onSnapshot((s) => {
+  const watch = () => { watching ??= shopRef(fs, shop).collection('outbox').where('state', '==', 'waiting').where('link', '==', linkId).onSnapshot((s) => {
     for (const c of s.docChanges()) if (c.type === 'added') queue.set(c.doc.id, { ...c.doc.data() });
     send();
-  }, (e) => { console.error(shop, 'outbox', e.message); watching = null; if (!stopped) setTimeout(watch, 5000); }); };
+  }, (e) => { console.error(linkId, 'outbox', e.message); watching = null; if (!stopped) setTimeout(watch, 5000); }); };
 
   // ---------- the link ----------
   async function start() {
@@ -84,20 +85,20 @@ export function openLink({ fs, shop, locks, logger, status, ended, codeFor, link
     if (stopped) return;
     const asked = { code: false };
     const now = sock = connect({ auth: s.auth, logger, browser: Browsers.ubuntu('Chrome'), markOnlineOnConnect: false, syncFullHistory: false, shouldSyncHistoryMessage: () => false, emitOwnEvents: false, getMessage: async () => undefined });
-    now.ev.on('creds.update', () => s.save().catch((e) => console.error(shop, 'saving the link', e.message)));
+    now.ev.on('creds.update', () => s.save().catch((e) => console.error(linkId, 'saving the link', e.message)));
     now.ev.on('messages.upsert', ({ messages }) => { for (const m of messages) save(m); });
-    now.ev.on('connection.update', (u) => changed(u).catch((e) => console.error(shop, 'link', e.message)));
+    now.ev.on('connection.update', (u) => changed(u).catch((e) => console.error(linkId, 'link', e.message)));
     async function changed(u) {
       if (stopped || now !== sock) return;
       if (u.qr) {
         fresh = true;
         if (codeFor) {
-          if (!asked.code) { asked.code = true; try { say({ state: 'scan', code: await now.requestPairingCode(codeFor), qr: null }); } catch (e) { console.error(shop, 'code', e.message); finish('WhatsApp gave no code for that number. Check it, or scan the QR code.'); } }
+          if (!asked.code) { asked.code = true; try { say({ state: 'scan', code: await now.requestPairingCode(codeFor), qr: null }); } catch (e) { console.error(linkId, 'code', e.message); finish('WhatsApp gave no code for that number. Check it, or scan the QR code.'); } }
         } else say({ state: 'scan', qr: u.qr, code: null });
       }
       if (u.connection === 'open') {
         const phone = `+${number(now.user.id)}`;
-        if (await taken(phone)) { await now.logout().catch(() => {}); return finish('That WhatsApp number is already linked to another business here.'); }
+        if (await taken(phone)) { await now.logout().catch(() => {}); return finish('That WhatsApp number is already linked here.'); }
         tries = 0; open = true;
         // A link that was only away catches up on what came in meanwhile; a new one starts from now.
         if (!fresh) linkedAt = Math.max(linkedSince, Date.now() - 12 * 3600e3);
@@ -112,7 +113,7 @@ export function openLink({ fs, shop, locks, logger, status, ended, codeFor, link
         if (why !== 515 && !s.linked()) return finish('The code ran out. Try again when you have the phone in your hand.');
         if (why !== 515) say({ state: 'away' });
         const wait = why === 515 ? 0 : why === 440 ? 60000 : Math.min(60000, 1000 * 2 ** tries++) * (0.7 + Math.random() * 0.6);
-        timer = setTimeout(() => start().catch((e) => console.error(shop, 'starting', e.message)), wait);
+        timer = setTimeout(() => start().catch((e) => console.error(linkId, 'starting', e.message)), wait);
       }
       return undefined;
     }
@@ -121,9 +122,9 @@ export function openLink({ fs, shop, locks, logger, status, ended, codeFor, link
   async function finish(error) {
     if (stopped) return;
     halt();
-    for (let i = 0; i < 6; i++) { try { await (await ready).forget(); await ended(error); return; } catch (e) { console.error(shop, 'ending', e.message); await sleep(500 * 2 ** i); } }
+    for (let i = 0; i < 6; i++) { try { await (await ready).forget(); await ended(error); return; } catch (e) { console.error(linkId, 'ending', e.message); await sleep(500 * 2 ** i); } }
   }
-  start().catch((e) => { console.error(shop, 'starting', e.message); halt(); ended('The link could not be started. Try again.', { keep: true }).catch(() => {}); });
+  start().catch((e) => { console.error(linkId, 'starting', e.message); halt(); ended('The link could not be started. Try again.', { keep: true }).catch(() => {}); });
   return {
     waiting: () => queue.size,
     /** Lets go, so another program can take over. */

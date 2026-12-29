@@ -5,12 +5,12 @@ import GymIcon from '@mui/icons-material/FitnessCenterOutlined';
 import ShopIcon from '@mui/icons-material/StorefrontOutlined';
 import { Typography } from '../components/text.jsx';
 import { Show } from '../components/kit.jsx';
-import { About, Items, ReadIn, merge } from '../components/parts.jsx';
+import { About, Items, Takeover, ReadIn, merge } from '../components/parts.jsx';
 import { api, useLoad } from '../api.js';
 import { C } from '../theme.js';
 
 const ICON = { laundry: LaundryIcon, gym: GymIcon };
-const EMPTY = { type: '', name: '', about: '', address: '', hours: '', payment: '', extra: {}, items: [], person: '', login: '', password: '' };
+const EMPTY = { type: '', name: '', about: '', address: '', hours: '', payment: '', extra: {}, items: [], person: '', login: '', password: '', alert: '', alertName: '', alertShare: false };
 
 export default function Setup({ onDone, onBack }) {
   const types = useLoad('/types'), [step, setStep] = useState(0), [f, setF] = useState(EMPTY), [err, setErr] = useState(''), [busy, setBusy] = useState(false), phone = useMediaQuery('(max-width:600px)');
@@ -42,7 +42,8 @@ export default function Setup({ onDone, onBack }) {
             {step === 2 && <><Typography fontWeight={600}>{type.items.label}</Typography><Items items={f.items} onChange={set('items')} type={type} /></>}
             {step === 3 && <><Typography fontWeight={600}>How you sign in</Typography>
               <TextField label="Your name" value={f.person} onChange={set('person')} autoComplete="name" /><TextField label="Email or phone number" value={f.login} onChange={set('login')} autoComplete="username" />
-              <TextField label="Password" type="password" value={f.password} onChange={set('password')} helperText="At least 8 characters" autoComplete="new-password" /></>}
+              <TextField label="Password" type="password" value={f.password} onChange={set('password')} helperText="At least 8 characters" autoComplete="new-password" />
+              <Box><Typography fontWeight={600}>Who takes over when a customer wants a person?</Typography><Typography variant="body2" color="text.secondary">You, or somebody of your team. You can also do this later, under Agent.</Typography></Box><Takeover f={f} set={set} /></>}
             {err && <Alert severity="error">{err}</Alert>}
             <Box sx={{ display: 'flex', justifyContent: 'space-between' }}><Button onClick={() => (step ? setStep(step - 1) : onBack())}>Back</Button>{step > 0 && <Button variant="contained" onClick={next} disabled={busy}>{step === 3 ? 'Create my agent' : 'Next'}</Button>}</Box>
           </Stack>

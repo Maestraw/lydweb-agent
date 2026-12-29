@@ -43,7 +43,7 @@ test('the link is stored locked, and only opens in its own place', async () => {
 
 test('scan, talk, restart, unlink', async () => {
   const b = await business(), phone = tel(), w = whatsapp(phone), one = work(w); await one.begin;
-  await b.call('POST', '/link', {}); await until(async () => (await b.call('GET', '/link')).qr === 'qr-text'); last(w).open(); await until(async () => (await state(b)).state === 'on'); assert.equal((await state(b)).phone, phone);
+  await b.call('POST', '/links', {}); await until(async () => (await b.call('GET', '/links')).list[0]?.qr === 'qr-text'); last(w).open(); await until(async () => (await state(b)).state === 'on'); assert.equal((await state(b)).phone, phone);
   const c = tel(), chat = c.slice(1), jid = `${chat}@s.whatsapp.net`;
   last(w).come(jid, 'hello', 'IN1'); last(w).come(jid, 'hello', 'IN1'); last(w).come('5@g.us', 'group', 'G1'); last(w).come('777@lid', 'hidden number', 'IN2', { remoteJidAlt: `263771234567@s.whatsapp.net` });
   await until(async () => (await b.call('GET', '/chats')).length === 2); assert.equal((await b.call('GET', `/chats/${chat}`)).messages.length, 1); assert.equal((await b.call('GET', '/chats/263771234567')).phone, '+263771234567');
@@ -59,29 +59,51 @@ test('scan, talk, restart, unlink', async () => {
   await one.stop(); assert.equal((await state(b)).owner, null); await notify(fs, b.id, { phone: c, text: 'while away' });
   const two = work(w); await two.begin; await until(() => w.sent.at(-1).text === 'while away');
   assert.equal(new Set(w.sent.map((m) => m.id)).size, w.sent.length);
-  await b.call('DELETE', '/link'); await until(async () => (await state(b)).state === 'off' && !(await state(b)).forget); assert.equal(last(w).out, true); assert.equal((await fs.collection('agentSessions').doc(b.id).get()).exists, false);
+  await b.call('DELETE', `/links/${b.id}`); await until(async () => !(await state(b))); assert.equal(last(w).out, true); assert.equal((await fs.collection('agentSessions').doc(b.id).get()).exists, false);
   await two.stop();
 });
 
 test('typing a code, a code that ran out, a phone that unlinked, and a number used twice', async () => {
   const b = await business(), w = whatsapp(tel()), one = work(w); await one.begin;
-  await b.call('POST', '/link', { phone: '0771234567' }); await until(async () => (await b.call('GET', '/link')).code === 'ABCD1234');
+  await b.call('POST', '/links', { phone: '0771234567' }); await until(async () => (await b.call('GET', '/links')).list[0]?.code === 'ABCD1234');
   last(w).close(408); await until(async () => (await state(b)).state === 'off'); assert.match((await state(b)).error, /ran out/);
-  await b.call('POST', '/link', {}); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
-  const other = await business(); await other.call('POST', '/link', {}); await until(async () => (await state(other)).state === 'scan'); last(w).open(); await until(async () => /already linked/.test((await state(other)).error ?? ''));
+  await b.call('POST', `/links/${b.id}`, {}); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
+  const other = await business(); await other.call('POST', '/links', {}); await until(async () => (await state(other)).state === 'scan'); last(w).open(); await until(async () => /already linked/.test((await state(other)).error ?? ''));
   w.sockets.at(-2).close(401); await until(async () => /unlinked on the phone/.test((await state(b)).error ?? '')); await one.stop();
 });
 
 test('the database fails for a moment while unlinking: the program goes on and finishes it later', async () => {
   const b = await business(), w = whatsapp(tel()); let bad = 0;
   const shaky = new Proxy(fs, { get: (t, k) => (k === 'recursiveDelete' && bad > 0 ? async () => { bad -= 1; throw new Error('pretend: database busy'); } : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
-  const one = work(w, { fs: shaky }); await one.begin; await b.call('POST', '/link', {}); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
-  bad = 2; await b.call('DELETE', '/link'); await until(async () => (await state(b)).state === 'off' && !(await state(b)).forget); assert.equal(bad, 0); assert.equal((await fs.collection('agentSessions').doc(b.id).get()).exists, false);
+  const one = work(w, { fs: shaky }); await one.begin; await b.call('POST', '/links', {}); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
+  bad = 2; await b.call('DELETE', `/links/${b.id}`); await until(async () => !(await state(b))); assert.equal(bad, 0); assert.equal((await fs.collection('agentSessions').doc(b.id).get()).exists, false);
   await one.stop();
 });
 
 test('when one program dies, another takes over its businesses', async () => {
-  const b = await business(), w = whatsapp(tel()), one = work(w); await one.begin; await b.call('POST', '/link', {}); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
+  const b = await business(), w = whatsapp(tel()), one = work(w); await one.begin; await b.call('POST', '/links', {}); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
   await fs.collection('agentWorkers').doc('dead').set({ at: Date.now() - 60000 }); await one.stop(); await fs.collection('agentLinks').doc(b.id).update({ owner: 'dead' });
   const n = w.sockets.length, two = work(w); await two.begin; await until(() => w.sockets.length === n + 1); assert.equal((await state(b)).owner, two.id); await new Promise((r) => setTimeout(r, 700)); assert.equal(w.sockets.length, n + 1, 'opened once'); await two.stop();
+});
+
+test('two numbers of one business: one chat for a customer, answered from the number they wrote to', async () => {
+  for (const d of (await fs.collection('agentLinks').where('wanted', '==', true).get()).docs) await d.ref.delete(); // left by the test before
+  const b = await business(), p1 = tel(), p2 = tel(), w = whatsapp(p1), v = whatsapp(p2), one = work(w, { connect: (o) => (v.on ? v : w).connect(o) }); await one.begin;
+  await b.call('POST', '/links', { name: 'Avondale' }); await until(() => last(w)); await until(async () => (await state(b)).state === 'scan'); last(w).open(); await until(async () => (await state(b)).state === 'on');
+  v.on = true; const { id } = await b.call('POST', '/links', { name: 'Milton Park' }), second = () => state({ id }); assert.notEqual(id, b.id);
+  await until(async () => (await second()).state === 'scan'); last(v).open(); await until(async () => (await second()).state === 'on');
+  assert.deepEqual((await b.call('GET', '/me')).numbers.map((n) => [n.name, n.phone, n.state]), [['Avondale', p1, 'on'], ['Milton Park', p2, 'on']]);
+  const c = tel(), chat = c.slice(1), jid = `${chat}@s.whatsapp.net`, send = (text, n) => b.call('POST', `/chats/${chat}/send`, { text, key: `two-key-${n}` });
+  last(w).come(jid, 'hello Avondale', 'A1'); await until(async () => (await b.call('GET', '/chats')).length === 1); await send('one', 1); await until(() => w.sent.length === 1);
+  last(v).come(jid, 'hello Milton Park', 'B1'); await until(async () => (await b.call('GET', '/chats'))[0].link === id); await send('two', 2); await until(() => v.sent.length === 1);
+  assert.deepEqual([w.sent.map((m) => m.text), v.sent.map((m) => m.text)], [['one'], ['two']]); assert.equal((await b.call('GET', '/chats')).length, 1); assert.equal((await b.call('GET', `/chats/${chat}`)).messages.length, 4);
+  // Its own numbers do not talk to each other, or the agent would answer itself for ever.
+  last(v).come(`${p1.slice(1)}@s.whatsapp.net`, 'from our other number', 'B2'); last(w).come(`${tel().slice(1)}@s.whatsapp.net`, 'somebody else', 'A2'); await until(async () => (await b.call('GET', '/chats')).length === 2); await new Promise((r) => setTimeout(r, 300)); assert.equal((await b.call('GET', '/chats')).length, 2);
+  // Somebody new gets the main number, and the owner chooses which that is.
+  await notify(fs, b.id, { phone: tel(), text: 'new one' }); await until(() => w.sent.length === 2); await b.call('PUT', `/links/${id}`, { main: true }); await notify(fs, b.id, { phone: tel(), text: 'new two' }); await until(() => v.sent.length === 2);
+  // A number that is away for a moment is waited for; one that is unlinked is replaced by the other, and the other goes on.
+  await fs.collection('agentLinks').doc(id).update({ state: 'away' }); assert.match(await notify(fs, b.id, { phone: c, text: 'x' }), /connecting again/); await fs.collection('agentLinks').doc(id).update({ state: 'on' });
+  await b.call('DELETE', `/links/${id}`); await until(async () => !(await second())); assert.equal(last(v).out, true); assert.equal((await fs.collection('agentSessions').doc(id).get()).exists, false); assert.ok(!last(w).out); assert.equal((await state(b)).state, 'on');
+  assert.equal(await notify(fs, b.id, { phone: c, text: 'from the one that is left' }), null); await until(() => w.sent.at(-1).text === 'from the one that is left');
+  const other = await business(); await other.call('DELETE', `/links/${b.id}`, undefined, 404); await other.call('PUT', `/links/${b.id}`, { name: 'x' }, 404); await one.stop();
 });

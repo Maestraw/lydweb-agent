@@ -2,7 +2,8 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { business, person, online, stop, tel, fs } from './testkit.js';
 import { addTime, today } from './util.js';
-import { isInside } from './extract.js';
+import { isInside, extract } from './extract.js';
+import { find, linked, said, suggest } from './facebook.js';
 after(stop);
 const outbox = async (id) => (await fs.collection('agentShops').doc(id).collection('outbox').get()).docs.map((d) => d.data());
 
@@ -16,7 +17,7 @@ test('signing in, roles, and one business never sees another', async () => {
   await b.call('GET', `/customers/${c.id}`, undefined, 404);
   const login = tel(); await a.call('POST', '/team', { name: 'Tino', login, password: 'long enough', role: 'staff' });
   const staff = person((await nobody('POST', '/login', { login, password: 'long enough' })).session);
-  await staff('GET', '/customers'); await staff('PUT', '/shop', { on: true }, 403); await staff('GET', '/link', undefined, 403); await staff('GET', '/team', undefined, 403);
+  await staff('GET', '/customers'); await staff('PUT', '/shop', { on: true }, 403); await staff('GET', '/links', undefined, 403); await staff('GET', '/team', undefined, 403);
   const t = (await a.call('GET', '/team')).find((x) => x.role === 'staff');
   await b.call('PUT', `/team/${t.id}`, { active: false }, 404);
   await a.call('PUT', `/team/${t.id}`, { active: false });
@@ -64,4 +65,19 @@ test('reading a website never reaches the inside of the network', async () => {
   assert.equal(isInside('41.60.1.1'), false); assert.equal(isInside('2a00:1450::1'), false);
   const a = await business();
   for (const url of ['http://127.0.0.1:8115/', 'http://localhost/', 'http://169.254.169.254/computeMetadata/v1/', 'http://[::1]/', 'file:///etc/passwd', 'http://2130706433/']) await a.call('POST', '/extract', { type: 'laundry', url }, 400);
+});
+
+test('a Facebook page is found by name or link, and read', async () => {
+  const some = find('Sparkle Laundry Services', 'laundry'); assert.ok(some.length && some.length <= 6); const one = some[0]; assert.match(one.name, /^Sparkle Laundry/);
+  for (const q of ["sparkle laundry serv", "sparklelaundryservices", "SPARKLE LAUNDRY SERVICES"]) assert.equal(find(q, "laundry")[0]?.id, one.id, q);
+  assert.ok(find('Sparkl laundry services', 'laundry').some((p) => p.id === one.id), 'a letter missing'); assert.deepEqual(find('a'), []); assert.deepEqual(find('zzqqxx vvkkjj'), []);
+  for (const [v, want] of [['https://www.facebook.com/myshop/', 'myshop'], ['m.facebook.com/myshop?ref=x', 'myshop'], ['https://www.facebook.com/profile.php?id=100012345', '100012345'], ['https://facebook.com/people/My-Shop/100012345/', '100012345'], ['https://www.facebook.com/share/1AbCdEf/', 'share/1AbCdEf'],
+    ['https://facebook.com.evil.co/x', null], ['https://evil.co/facebook.com/x', null], ['https://facebook.com@evil.co/x', null], ['https://www.facebook.com/groups/1234567', null], ['https://www.facebook.com/', null]]) assert.equal(linked(v), want, v);
+  const html = '<meta property="og:title" content="Test &amp; Co | Harare " /><meta property="og:description" content="We wash" /><meta property="og:image" content="https://a.fbcdn.net/x.jpg?a=1&amp;b=2" />{"text":"1 Test Road\\u002C Harare"}';
+  assert.equal(said(html).name, 'Test & Co'); assert.match(said(html).words, /1 Test Road, Harare/); assert.equal(said('<meta property="og:title" content="Log into Facebook" />'), null);
+  const asked = [], read = async (u) => { asked.push(u); return html; }, blocked = async () => { throw new Error('no'); };
+  assert.deepEqual((await suggest('facebook.com/testco', 'laundry', read))[0], { id: 'testco', name: 'Test & Co', where: 'facebook.com/testco', photo: 'https://a.fbcdn.net/x.jpg?a=1&b=2' });
+  let given; await extract({ read: async (parts) => { given = parts[1].text; return { name: 'Test' }; } }, { type: 'laundry', facebook: one.id }, read); assert.match(given, /1 Test Road/); assert.deepEqual(asked, ['https://www.facebook.com/testco', `https://www.facebook.com/${one.id}`]);
+  const little = await extract({}, { type: 'laundry', facebook: one.id }, blocked); assert.equal(little.name, one.name); assert.equal(little.little, true);
+  await assert.rejects(extract({}, { type: 'laundry', facebook: 'groups/1234567' }, read), { status: 400 }); assert.equal(asked.length, 2);
 });
